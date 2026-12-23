@@ -26,11 +26,13 @@ import pymupdf
 from . import claims as CL
 from . import config as C
 
-BLUE = "#1f77b4"
-RED = "#d62728"
-GREEN = "#2ca02c"
-ORANGE = "#e67e22"
-GRAY = "#7f7f7f"
+BLUE = "#0E5A6B"
+RED = "#B5473C"
+GREEN = "#4F7B58"
+ORANGE = "#C07A42"
+GRAY = "#8B8D88"
+INK = "#17211D"
+PAPER = "#FBFBF8"
 STATION_COLORS = {"ETTh1": BLUE, "ETTh2": RED}
 
 
@@ -130,9 +132,29 @@ def _bskill(overall, station, h, framing, model, freq="h"):
 def build_result_figures(t):
     overall = t["overall"]
     C.FIG_DIR.mkdir(parents=True, exist_ok=True)
+    plt.rcParams.update({
+        "font.family": "Arial",
+        "font.size": 9,
+        "text.color": INK,
+        "axes.labelcolor": INK,
+        "axes.titlecolor": INK,
+        "xtick.color": "#5E6A63",
+        "ytick.color": "#5E6A63",
+        "axes.edgecolor": "#CFC9BC",
+        "axes.linewidth": 0.8,
+        "axes.grid": True,
+        "axes.axisbelow": True,
+        "grid.color": "#E8E4DA",
+        "grid.linewidth": 0.6,
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "legend.frameon": False,
+        "figure.facecolor": PAPER,
+        "axes.facecolor": PAPER,
+    })
 
     # 1) skill vs strongest simple baseline by horizon
-    fig, axes = plt.subplots(1, 2, figsize=(11, 3.8), sharey=True)
+    fig, axes = plt.subplots(2, 1, figsize=(6.0, 4.8), sharey=True, sharex=True)
     styles = [
         ("B", "Ridge", "Ridge (B: strict)", BLUE, "-", "o"),
         ("T", "Ridge", "Ridge (T: primary)", BLUE, "--", "s"),
@@ -192,7 +214,7 @@ def build_result_figures(t):
 
     # 3) safety buffers: persistence / best simple / Ridge(T) / GBM(T)
     val = t["value"]
-    fig, axes = plt.subplots(1, len(C.HOURLY), figsize=(11, 3.5), sharey=False)
+    fig, axes = plt.subplots(len(C.HOURLY), 1, figsize=(6.4, 4.6), sharey=False)
     if len(C.HOURLY) == 1:
         axes = [axes]
     for ax, st in zip(axes, C.HOURLY):
@@ -229,7 +251,7 @@ def build_result_figures(t):
     ep_by = alerts[alerts.model == "CurrentOT"].groupby("station")["episodes"].max().to_dict()
     stations_with = [s for s in C.HOURLY if ep_by.get(s, 0) > 0]
     if stations_with:
-        fig, axes = plt.subplots(len(stations_with), len(C.MAIN_HORIZONS), figsize=(11, 3.9 * len(stations_with)), squeeze=False)
+        fig, axes = plt.subplots(len(stations_with), len(C.MAIN_HORIZONS), figsize=(8.4, 4.8 * len(stations_with)), squeeze=False)
         for i, st in enumerate(stations_with):
             for j, h in enumerate(C.MAIN_HORIZONS):
                 ax = axes[i][j]
@@ -312,6 +334,78 @@ def build_result_figures(t):
     fig.savefig(C.FIG_DIR / "fig_extra_models.png", dpi=150, bbox_inches="tight", facecolor="white")
     plt.close(fig)
 
+    # 7) leave-one-group-out feature importance (T framing)
+    imp = t["importance"]
+    sub_imp = imp[imp.framing == "T"]
+    groups = ["OT history", "Past loads", "Load at T / plan", "Calendar"]
+    fig, axes = plt.subplots(1, 2, figsize=(8.4, 4.2), sharey=True)
+    for ax, st in zip(axes, C.HOURLY):
+        xs = np.arange(len(groups))
+        for k, (h, color) in enumerate(((6, BLUE), (24, ORANGE))):
+            vals = []
+            for grp in groups:
+                g = sub_imp[(sub_imp.station == st) & (sub_imp.horizon_h == h) & (sub_imp.removed_group == grp)]
+                vals.append(float(g["delta_MAE"].iloc[0]) if len(g) else np.nan)
+            bars = ax.bar(xs + (k - 0.5) * 0.36, vals, width=0.34, color=color, label=f"{h}h")
+            for b, v in zip(bars, vals):
+                if np.isfinite(v):
+                    ax.text(b.get_x() + b.get_width() / 2, v + (0.006 if v >= 0 else -0.018),
+                            f"{v:+.2f}", ha="center", va="bottom" if v >= 0 else "top", fontsize=7)
+        ax.axhline(0, color="#8C918B", lw=0.8)
+        ax.set_xticks(xs)
+        ax.set_xticklabels(["OT\nhistory", "Past\nloads", "Load at T\n/ plan", "Calendar"], fontsize=8)
+        ax.set_title(f"{st}: validation MAE increase when removed", loc="left", fontsize=9.5)
+        ax.set_ylim(min(-0.06, np.nanmin(sub_imp["delta_MAE"]) - 0.02), max(0.19, np.nanmax(sub_imp["delta_MAE"]) + 0.04))
+        ax.legend(ncol=2, loc="upper right", fontsize=8)
+    axes[0].set_ylabel("Δ validation MAE (degC)")
+    fig.tight_layout()
+    fig.savefig(C.FIG_DIR / "fig_feature_groups.png", dpi=150, bbox_inches="tight", facecolor="white")
+    plt.close(fig)
+
+    # 8) main high-temperature alert summary (exploratory point forecasts)
+    alerts = t["alerts"]
+    ep_by = alerts[alerts.model == "CurrentOT"].groupby("station")["episodes"].max().to_dict()
+    hot = max(C.HOURLY, key=lambda s: ep_by.get(s, 0))
+    labels, early, useful, fa = [], [], [], []
+    for h in C.MAIN_HORIZONS:
+        for model in ("Ridge", "GBM"):
+            r = alerts[(alerts.station == hot) & (alerts.horizon_h == h) & (alerts.framing == "T")
+                       & (alerts.model == model) & (alerts.margin == 0)]
+            if not len(r):
+                continue
+            r = r.iloc[0]
+            labels.append(f"{h}h\n{model}(T)")
+            early.append(100 * float(r["recall_early"]))
+            useful.append(100 * float(r["recall_useful"]))
+            fa.append(float(r["false_alarms_per_month"]))
+    fig, axes = plt.subplots(1, 2, figsize=(8.4, 4.3), gridspec_kw={"width_ratios": [1.55, 1]})
+    xs = np.arange(len(labels))
+    ax = axes[0]
+    ax.bar(xs - 0.19, early, width=0.36, color=BLUE, label="early warning")
+    ax.bar(xs + 0.19, useful, width=0.36, color=ORANGE, label="useful lead")
+    for i, (a, b) in enumerate(zip(early, useful)):
+        ax.text(i - 0.19, a + 1.5, f"{a:.0f}", ha="center", fontsize=7.5)
+        ax.text(i + 0.19, b + 1.5, f"{b:.0f}", ha="center", fontsize=7.5)
+    ax.set_xticks(xs)
+    ax.set_xticklabels(labels, fontsize=8)
+    ax.set_ylim(0, 108)
+    ax.set_ylabel("episodes warned (%)")
+    ax.set_title(f"{hot}: alert recall at margin 0 degC", loc="left", fontsize=9.5)
+    ax.legend(ncol=2, loc="upper left", fontsize=7.5)
+    ax = axes[1]
+    ax.bar(xs, fa, width=0.55, color="#B9B3A6")
+    ax.plot(xs, fa, "o", ms=4, color=RED)
+    for i, v in enumerate(fa):
+        ax.text(i, v + 0.08, f"{v:.2f}", ha="center", fontsize=7.5)
+    ax.set_xticks(xs)
+    ax.set_xticklabels(labels, fontsize=8)
+    ax.set_ylim(0, max(fa) * 1.35 + 0.2)
+    ax.set_ylabel("false alarms / month")
+    ax.set_title("False alarms", loc="left", fontsize=9.5)
+    fig.tight_layout()
+    fig.savefig(C.FIG_DIR / "fig_alert_summary.png", dpi=150, bbox_inches="tight", facecolor="white")
+    plt.close(fig)
+
 
 def _all_value(t, station, h, label):
     """(skill_vs_best_simple, MAE, DM_p) for any model label across main/extended/extra."""
@@ -377,9 +471,10 @@ def _table(headers, rows, cls="") -> str:
 def _slide(kicker: str, message: str, body: str, cls: str = "") -> str:
     return (
         f'<section class="slide {cls}">'
-        f'<div class="kicker">{kicker}</div>'
+        f'<div class="slide-top"><span class="kicker">{kicker}</span><span class="brand">ETT Oil Temperature · PoC</span></div>'
         f'<h1 class="message">{message}</h1>'
         f'<div class="body">{body}</div>'
+        f'<div class="slide-foot"><span>ETT Oil Temperature PoC</span><span>2017-07 – 2018-06 · 12-month rolling evaluation</span></div>'
         f"</section>"
     )
 
@@ -392,54 +487,264 @@ CSS = """
 @page { size: 13.333in 7.5in; margin: 0; }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
-body { font-family: Arial, "Yu Gothic", "Meiryo", "Noto Sans JP", sans-serif; color: #1d232b; background: #ffffff; }
-.slide { width: 13.333in; height: 7.5in; padding: 0.42in 0.55in 0.36in 0.6in; page-break-after: always; position: relative; overflow: hidden; background: #ffffff; counter-increment: slide; }
-.slide::after { content: counter(slide); position: absolute; right: 0.28in; bottom: 0.14in; font-family: Arial, sans-serif; font-size: 9.5px; line-height: 1; color: #5b6b7c; }
+body { font-family: Arial, "Yu Gothic", "Meiryo", "Noto Sans JP", sans-serif; color: #17211D; background: #FBFBF8; }
+.slide { width: 13.333in; height: 7.5in; padding: 0.38in 0.62in 0.44in 0.62in; page-break-after: always; position: relative; overflow: hidden; background: #FBFBF8; counter-increment: slide; }
 .slide:last-child { page-break-after: auto; }
-.slide::before { content: ""; position: absolute; left: 0; top: 0; width: 0.16in; height: 7.5in; background: #1f4e79; }
-.kicker { font-size: 10.5px; letter-spacing: 0.08em; color: #5b6b7c; margin-bottom: 4px; }
-.message { font-size: 24px; line-height: 1.25; margin: 0 0 9px 0; color: #14324f; font-weight: 700; }
-.body { font-size: 14.3px; line-height: 1.42; }
-.bullets { margin: 5px 0 0 0; padding-left: 18px; }
-.bullets li { margin-bottom: 4px; }
-.two { display: flex; gap: 18px; align-items: flex-start; }
+.slide-top { display: flex; justify-content: space-between; align-items: center; padding-bottom: 6px; margin-bottom: 11px; border-bottom: 1px solid #D8D3C6; }
+.kicker { font-size: 9.5px; letter-spacing: 0.12em; text-transform: uppercase; color: #0E5A50; font-weight: 700; }
+.kicker::before { content: ""; display: inline-block; width: 6px; height: 6px; background: #0E5A50; margin-right: 7px; vertical-align: 1px; }
+.brand { font-size: 8.5px; letter-spacing: 0.1em; color: #92968D; text-transform: uppercase; }
+.message { font-size: 27px; line-height: 1.22; margin: 0 0 12px 0; color: #111713; font-weight: 700; letter-spacing: -0.01em; max-width: 12.05in; }
+.body { font-size: 15.2px; line-height: 1.45; color: #26302A; }
+.slide::after { content: counter(slide); position: absolute; right: 0.34in; bottom: 0.16in; font-family: Arial, sans-serif; font-size: 9px; line-height: 1; color: #727B74; }
+.slide-foot { position: absolute; left: 0.62in; bottom: 0.17in; font-size: 8px; letter-spacing: 0.06em; color: #92968D; text-transform: uppercase; }
+.slide-foot span + span::before { content: "  /  "; color: #C2BDAF; }
+.title-slide { background: #103B34; color: #F8F5EC; padding: 0.62in 0.82in 0.5in 0.82in; display: flex; flex-direction: column; justify-content: space-between; }
+.title-slide .kicker { color: #E3B78B; font-size: 10px; letter-spacing: 0.14em; }
+.title-slide .kicker::before { background: #E3B78B; }
+.title-slide .big { font-size: 45px; font-weight: 700; color: #F8F5EC; line-height: 1.18; letter-spacing: -0.02em; margin-top: 0.9in; max-width: 11in; }
+.title-slide .sub { font-size: 18px; color: #D7E5DE; font-weight: 400; margin-top: 16px; line-height: 1.5; max-width: 9.6in; }
+.title-slide .meta { font-size: 10.5px; color: #B6CEC4; line-height: 1.7; border-top: 1px solid rgba(255,255,255,0.25); padding-top: 12px; width: 11.4in; }
+.title-slide::after { color: #B6CEC4; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+.two { display: flex; gap: 22px; align-items: flex-start; }
 .col { flex: 1; min-width: 0; }
+.col.w40 { flex: 0 0 40%; }
 .col.w45 { flex: 0 0 45%; }
 .col.w46 { flex: 0 0 46%; }
 .col.w50 { flex: 0 0 49%; }
 .col.w52 { flex: 0 0 52%; }
 .col.w54 { flex: 0 0 54%; }
 .col.w55 { flex: 0 0 55%; }
-.col.w40 { flex: 0 0 40%; }
 .col.w60 { flex: 0 0 60%; }
-.fig { width: 100%; max-height: 3.9in; object-fit: contain; display: block; margin: 2px auto; }
-.fig.tall { max-height: 4.4in; }
-.fig.small { max-height: 2.9in; }
-table { border-collapse: collapse; width: 100%; font-size: 11.4px; line-height: 1.28; margin: 3px 0 6px 0; }
-th { background: #eaf0f6; color: #14324f; text-align: left; padding: 3px 5px; border-bottom: 1.5px solid #b9c8d8; font-weight: 600; }
-td { padding: 2px 5px; border-bottom: 0.6px solid #dde5ed; vertical-align: top; }
-table.compact { font-size: 10.2px; line-height: 1.2; }
-table.compact th, table.compact td { padding: 1.6px 4px; }
-tr:nth-child(even) td { background: #f7f9fc; }
-.callout { background: #f1f6fb; border-left: 4px solid #1f4e79; padding: 8px 12px; margin: 6px 0; font-size: 12.3px; }
-.kpi-row { display: flex; gap: 10px; margin: 6px 0 8px 0; }
-.kpi { flex: 1; background: #f4f7fb; border: 0.8px solid #d5e0eb; border-radius: 5px; padding: 8px 10px; }
-.kpi .label { font-size: 10.5px; color: #5b6b7c; }
-.kpi .value { font-size: 20px; font-weight: 700; color: #14324f; line-height: 1.2; }
-.kpi .sub { font-size: 10.3px; color: #4b5b6b; }
-.title-slide { display: flex; flex-direction: column; justify-content: center; padding-left: 0.9in; }
-.title-slide .kicker { font-size: 13px; margin-bottom: 14px; }
-.title-slide .big { font-size: 40px; font-weight: 800; color: #14324f; line-height: 1.25; margin-bottom: 14px; }
-.title-slide .sub { font-size: 18px; color: #3d4b5a; margin-bottom: 28px; }
-.title-slide .meta { font-size: 13px; color: #5b6b7c; line-height: 1.7; }
-.note { font-size: 11px; color: #5b6b7c; margin-top: 3px; line-height: 1.4; }
-.slide.appendix .body { font-size: 12.2px; line-height: 1.4; }
-.slide.appendix .message { font-size: 20px; }
-.slide.appendix table { font-size: 10.6px; }
-.slide.appendix .note { font-size: 10.5px; }
-.small { font-size: 10.5px; color: #4b5b6b; }
-.pos { color: #0b6b2b; font-weight: 600; }
-.neg { color: #a61b1b; font-weight: 600; }
+.kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 4px 0 14px 0; }
+.kpi { border-top: 2px solid #0E5A50; padding: 8px 0 0 0; }
+.kpi .label { font-size: 9.5px; letter-spacing: 0.06em; text-transform: uppercase; color: #647069; font-weight: 700; min-height: 23px; }
+.kpi .value { font-size: 33px; line-height: 1.05; font-weight: 700; color: #0E5A50; }
+.kpi .sub { font-size: 11px; color: #647069; margin-top: 5px; line-height: 1.35; }
+.panel { background: #F1F5F2; border-top: 2px solid #0E5A50; padding: 13px 15px 12px 15px; }
+.panel.warm { background: #FBF2EB; border-top-color: #C07A42; }
+.panel.plain { background: #FFFFFF; border: 1px solid #DDD8CC; border-top: 2px solid #0E5A50; }
+.panel.dark { background: #123B34; color: #F7F4EC; border-top: 2px solid #E3B78B; }
+.panel h3 { font-size: 11.5px; margin: 0 0 5px 0; font-weight: 700; color: #123B34; text-transform: uppercase; letter-spacing: 0.06em; }
+.panel.dark h3 { color: #E3B78B; }
+.panel p { font-size: 13px; line-height: 1.48; margin: 0; }
+.panel .big { font-size: 32px; font-weight: 700; line-height: 1.05; color: #0E5A50; margin: 2px 0 3px 0; }
+.panel.warm .big { color: #B55E32; }
+.panel.dark .big { color: #F8F5EC; }
+.panel .eyebrow { font-size: 8.5px; letter-spacing: 0.1em; text-transform: uppercase; color: #6B776F; font-weight: 700; margin-bottom: 4px; }
+.panel.dark .eyebrow { color: #E3B78B; }
+.quote { background: #123B34; color: #F8F5EC; padding: 15px 20px 14px 20px; margin: 0 0 14px 0; }
+.quote .eyebrow { font-size: 8.5px; letter-spacing: 0.12em; text-transform: uppercase; color: #E3B78B; font-weight: 700; }
+.quote .q { font-size: 21px; line-height: 1.36; font-weight: 700; margin: 5px 0 4px 0; }
+.quote .by { font-size: 9.5px; color: #B6CEC4; letter-spacing: 0.05em; }
+.result-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 11px; }
+.result { border-top: 2px solid #0E5A50; background: #F2F6F3; padding: 9px 12px 8px 12px; }
+.result .label { font-size: 9.5px; letter-spacing: 0.05em; text-transform: uppercase; color: #5E6B64; font-weight: 700; }
+.result .value { font-size: 32px; font-weight: 700; color: #0E5A50; line-height: 1.1; margin: 3px 0 2px 0; }
+.result .sub { font-size: 10.4px; color: #5E6B64; line-height: 1.38; }
+.result .tag { display: inline-block; font-size: 8px; color: #0E5A50; border: 1px solid #AFC7BE; padding: 1px 5px; margin-left: 4px; vertical-align: 2px; font-weight: 700; }
+.steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 4px 0 12px 0; }
+.step { border-top: 1px solid #BEB8A8; padding-top: 9px; }
+.step .num { font-size: 10px; font-weight: 700; color: #C07A42; letter-spacing: 0.08em; }
+.step h4 { font-size: 13.2px; margin: 3px 0 4px 0; color: #111713; line-height: 1.3; }
+.step p { font-size: 11.4px; line-height: 1.45; color: #48564F; margin: 0; }
+.bullets { margin: 0; padding: 0; list-style: none; }
+.bullets li { position: relative; padding-left: 13px; margin-bottom: 7px; line-height: 1.48; }
+.bullets li::before { content: ""; position: absolute; left: 0; top: 0.62em; width: 4px; height: 4px; background: #0E5A50; }
+.callout { background: #EAF3F0; border-left: 3px solid #0E5A50; padding: 10px 14px; margin: 8px 0 0 0; font-size: 12.6px; line-height: 1.48; color: #1C2A25; }
+.callout.dark { background: #123B34; color: #F8F5EC; border-left: 0; padding: 12px 17px; font-size: 13px; }
+.callout.warm { background: #FBF2EB; border-left-color: #C07A42; }
+.callout .small, .callout.dark .small { color: #B6CEC4; font-size: 10px; }
+.fig { width: 100%; max-height: 4.15in; object-fit: contain; display: block; margin: 2px auto; }
+.fig.tall { max-height: 4.55in; }
+.fig.small { max-height: 3.25in; }
+.fig.main { max-height: 4.35in; }
+table { border-collapse: collapse; width: 100%; font-size: 10.6px; line-height: 1.28; margin: 3px 0 8px 0; }
+th { background: transparent; color: #5C6962; text-align: left; padding: 4px 6px; border-bottom: 1px solid #25322B; font-weight: 700; font-size: 9.2px; letter-spacing: 0.04em; text-transform: uppercase; }
+td { padding: 4px 6px; border-bottom: 1px solid #E1DCD1; vertical-align: top; }
+tr:nth-child(even) td { background: transparent; }
+table.compact { font-size: 9.1px; line-height: 1.22; }
+table.compact th, table.compact td { padding: 2.5px 5px; }
+.note { font-size: 10px; color: #6A756E; margin-top: 4px; line-height: 1.42; }
+.small { font-size: 10.1px; color: #5E6B64; }
+.pos { color: #0B6B45; font-weight: 600; }
+.neg { color: #A3352C; font-weight: 600; }
+.kicker + .message { margin-top: 0; }
+.slide.appendix .body { font-size: 12px; line-height: 1.42; }
+.slide.appendix .message { font-size: 20.5px; line-height: 1.25; }
+.slide.appendix table { font-size: 9.3px; line-height: 1.25; }
+.slide.appendix th { font-size: 8.2px; padding: 3.5px 5px; }
+.slide.appendix td { padding: 2.7px 5px; }
+.slide.appendix .note { font-size: 9.1px; }
+.slide.appendix .bullets li { font-size: 11px; line-height: 1.4; margin-bottom: 5px; }
+.slide.appendix .panel p { font-size: 10.4px; }
+.slide.appendix .callout { font-size: 10.4px; }
+
+/* Fill sparse slide layouts and keep full body area used */
+.exec .body, .problem .body, .design .body, .results .body, .intervals .body, .limits .body, .nextsteps .body { height: 5.24in; display: flex; flex-direction: column; }
+.exec .body { justify-content: space-between; }
+.exec .kpi-row { margin-top: 0; }
+.exec .grid3 { flex: 1; align-items: stretch; }
+.exec .grid3 .panel { display: flex; flex-direction: column; justify-content: center; padding: 18px 18px; }
+.exec .panel p { font-size: 13.8px; line-height: 1.55; }
+.exec .callout.dark { margin-top: 0; }
+.problem .body { justify-content: space-between; }
+.problem .quote { padding: 20px 24px; margin-bottom: 14px; }
+.problem .quote .q { font-size: 24px; }
+.problem .grid3 { flex: 1; align-items: stretch; margin-bottom: 12px; }
+.problem .grid3 .panel { display: flex; flex-direction: column; justify-content: center; padding: 18px 18px; }
+.problem .panel p { font-size: 13.8px; line-height: 1.55; }
+.problem .callout { margin-top: 0; }
+.design .body { justify-content: space-between; }
+.design .steps { margin-bottom: 16px; }
+.design .steps .step p { font-size: 11.8px; line-height: 1.5; }
+.design .grid2 { flex: 1; align-items: stretch; margin-bottom: 12px; }
+.design .panel { display: flex; flex-direction: column; justify-content: center; padding: 18px 20px; }
+.design .panel p { font-size: 14.2px; line-height: 1.58; }
+.design .callout.dark { margin-top: 0; }
+.results .body > .two { flex: 1; height: 100%; }
+.results .col.w54 { display: flex; flex-direction: column; }
+.results .result-grid { flex: 1; grid-template-rows: 1fr 1fr; gap: 13px; }
+.results .result { display: flex; flex-direction: column; justify-content: center; padding: 14px 17px; }
+.results .result .value { font-size: 36px; }
+.results .result .sub { font-size: 11px; }
+.results .panel.plain { padding: 15px 17px; }
+.results .panel.plain p { font-size: 13.4px; line-height: 1.55; }
+.results .col.w46 { display: flex; flex-direction: column; justify-content: space-between; }
+.results .col.w46 .fig { flex: 1; min-height: 0; max-height: none; width: 100%; object-fit: contain; }
+.intervals .body > .two { flex: 1; height: 100%; }
+.intervals .col.w55 { display: flex; flex-direction: column; }
+.intervals .col.w55 .fig { flex: 1; min-height: 0; max-height: none; width: 100%; object-fit: contain; }
+.intervals .col.w45 { display: flex; flex-direction: column; gap: 12px; }
+.intervals .col.w45 .panel { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 16px 18px; }
+.intervals .panel p { font-size: 13.6px; line-height: 1.55; }
+.limits .body { justify-content: space-between; }
+.limits .grid3 { flex: 1; align-items: stretch; margin-bottom: 12px; }
+.limits .grid3 .panel { display: flex; flex-direction: column; justify-content: center; padding: 18px 19px; }
+.limits .panel p { font-size: 13.8px; line-height: 1.6; }
+.limits .callout { margin-top: 0; }
+.limits .callout.warm { margin-bottom: 10px; }
+.nextsteps .body { justify-content: space-between; }
+.nextsteps .steps { margin-bottom: 16px; }
+.nextsteps .steps .step p { font-size: 11.8px; line-height: 1.5; }
+.nextsteps .grid2 { flex: 1; align-items: stretch; margin-bottom: 10px; }
+.nextsteps .panel { display: flex; flex-direction: column; padding: 16px 18px; }
+.nextsteps .panel.plain { justify-content: flex-start; }
+.nextsteps .panel.dark { justify-content: center; }
+.nextsteps .panel.dark p { font-size: 13.6px; line-height: 1.62; }
+.nextsteps table { font-size: 10.8px; }
+.nextsteps td { padding: 5px 6px; }
+
+/* Refinements for visual density */
+.bar-row { display: flex; align-items: center; gap: 8px; margin: 7px 0; font-size: 10.5px; color: #3E4A44; }
+.bar-row > span { width: 84px; font-weight: 700; color: #405048; }
+.bar-row .bar-track { flex: 1; height: 8px; background: #DDE7E3; position: relative; }
+.bar-row .bar-fill { display: block; height: 100%; background: #0E5A50; }
+.bar-row.warm .bar-fill { background: #C07A42; }
+.bar-row b { width: 54px; text-align: right; color: #123B34; font-size: 10.8px; }
+.exec .grid3 .panel { justify-content: flex-start; padding: 16px 18px; }
+.exec .grid3 .panel p { margin-top: 8px; }
+.exec .panel .big { font-size: 36px; }
+.problem .panel .big, .limits .panel .big { font-size: 34px; margin-bottom: 6px; }
+.problem .grid3 .panel, .limits .grid3 .panel { justify-content: flex-start; padding: 16px 18px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.chips span { font-size: 9.5px; font-weight: 700; color: #0E5A50; border: 1px solid #B6CCC4; padding: 3px 6px; }
+.design .grid2 .panel { justify-content: flex-start; padding: 16px 18px; }
+.design .big { font-size: 34px; margin-bottom: 5px; }
+.eda .body { height: 5.24in; display: flex; flex-direction: column; }
+.eda .grid3 { margin-bottom: 12px; }
+.eda .body > .two { flex: 1; align-items: stretch; }
+.eda .col.w55 { display: flex; flex-direction: column; }
+.eda .col.w55 .fig { flex: 1; min-height: 0; max-height: 2.95in; width: 100%; object-fit: contain; margin: 0 auto 2px auto; }
+.features .body { height: 5.24in; display: flex; flex-direction: column; }
+.features .body > .two { flex: 1; align-items: stretch; }
+.features .col.w55 { display: flex; flex-direction: column; }
+.features .col.w55 .fig { flex: 1; min-height: 0; max-height: none; width: 100%; object-fit: contain; }
+.alerts .body { height: 5.24in; display: flex; flex-direction: column; }
+.alerts .grid3 { margin-bottom: 10px; }
+.alerts .body > .two { flex: 1; align-items: stretch; }
+.alerts .col.w55 { display: flex; flex-direction: column; }
+.alerts .col.w55 .fig { flex: 1; min-height: 0; max-height: none; width: 100%; object-fit: contain; }
+.intervals .body > .two { align-items: stretch; }
+.intervals .col.w45 .panel { padding: 13px 17px; }
+.nextsteps .grid2 { min-height: 3.2in; }
+.results .body > .two { align-items: stretch; }
+.results .col.w54, .results .col.w46 { height: 100%; }
+.results .col.w46 .fig { max-height: 4.15in; }
+.results .result { min-height: 1.65in; }
+
+/* Cap stretched card heights so panels do not read as empty boxes */
+.exec .grid3 { flex: 1 1 auto; max-height: 2.65in; }
+.problem .grid3 { flex: 1 1 auto; max-height: 2.75in; }
+.design .grid2 { flex: 1 1 auto; max-height: 2.75in; }
+.limits .grid3 { flex: 1 1 auto; max-height: 2.85in; }
+.nextsteps .grid2 { flex: 1 1 auto; max-height: 3.15in; }
+
+/* Structured card footers and restore full-height cards */
+.exec .grid3, .problem .grid3, .design .grid2, .limits .grid3, .nextsteps .grid2 { max-height: none; }
+.panel { display: flex; flex-direction: column; }
+.panel .takeaway { margin-top: auto; padding-top: 8px; border-top: 1px solid rgba(18,59,52,0.16); font-size: 10.5px; font-weight: 700; color: #0E5A50; letter-spacing: 0.02em; line-height: 1.35; }
+.panel.warm .takeaway { border-top-color: rgba(192,122,66,0.3); color: #9A572E; }
+.panel.plain .takeaway { border-top-color: #D8E1DD; }
+.panel.dark .takeaway { border-top-color: rgba(255,255,255,0.25); color: #E3B78B; }
+
+/* Appendix refinements */
+.appendix-cover { background: #103B34; color: #F8F5EC; padding: 0.5in 0.7in 0.5in 0.7in; display: flex; flex-direction: column; }
+.appendix-cover .slide-top { border-bottom-color: rgba(255,255,255,0.25); margin-bottom: 16px; }
+.appendix-cover .kicker { color: #E3B78B; }
+.appendix-cover .kicker::before { background: #E3B78B; }
+.appendix-cover .brand { color: #9DB7AD; }
+.appendix-cover .message { color: #F8F5EC; font-size: 30px; line-height: 1.25; margin: 0 0 8px 0; }
+.appendix-cover .lead { font-size: 14px; color: #C3D8CF; margin-bottom: 18px; }
+.appendix-cover .body { height: auto; }
+.appendix-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 13px 24px; }
+.appendix-item { border-top: 1px solid rgba(255,255,255,0.25); padding-top: 9px; }
+.appendix-item .num { font-size: 10px; font-weight: 700; color: #E3B78B; letter-spacing: 0.08em; }
+.appendix-item b { display: block; font-size: 13px; color: #F8F5EC; margin: 2px 0 3px 0; }
+.appendix-item p { font-size: 10.8px; color: #C3D8CF; margin: 0; line-height: 1.45; }
+.appendix-cover .slide-foot { color: #9DB7AD; }
+.appendix-cover::after { color: #C3D8CF; }
+.a6 .body { height: 5.24in; display: flex; flex-direction: column; }
+.a6 .body > .two { flex: 1; align-items: stretch; }
+.a6 .col.w55 { display: flex; flex-direction: column; }
+.a6 .col.w55 .fig { flex: 1; min-height: 0; max-height: none; width: 100%; object-fit: contain; margin: 0; }
+.a6 .bullets li { font-size: 11.8px; line-height: 1.52; margin-bottom: 9px; }
+.a7 .body { height: 5.24in; display: flex; flex-direction: column; }
+.a7 .body > .two { flex: 1; align-items: stretch; }
+.a7 .col.w55 { display: flex; flex-direction: column; }
+.a7 table { font-size: 10.5px; }
+.a7 td { padding: 4.6px 6px; }
+.a7 th { padding: 4.6px 6px; }
+.a7 .note { margin-top: auto; }
+.a7 .col.w45 .bullets li { font-size: 11.8px; line-height: 1.5; margin-bottom: 8px; }
+.defs .body { height: 5.24in; display: flex; flex-direction: column; }
+.defs .body > .two { flex: 1; align-items: stretch; }
+.defs .col { display: flex; flex-direction: column; }
+.defs .bullets li { font-size: 12px; line-height: 1.6; margin-bottom: 11px; }
+.defs .col .callout { margin-top: auto; }
+.a3 .body { height: 5.24in; display: flex; flex-direction: column; }
+.a3 .grid3 { margin-bottom: 13px; }
+.a3 .body > .two { flex: 1; align-items: stretch; }
+.a3 .col { display: flex; flex-direction: column; }
+.a3 table { font-size: 11px; }
+.a3 td, .a3 th { padding: 6px 7px; }
+.a3 .bullets li { font-size: 12px; line-height: 1.55; margin-bottom: 9px; }
+
+.defs-grid { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: 1fr 1fr; gap: 13px; height: 100%; }
+.defs-grid .panel { display: flex; flex-direction: column; padding: 14px 15px; }
+.defs-grid .panel p { font-size: 11.2px; line-height: 1.5; }
+.defs-grid .panel .takeaway { font-size: 9.8px; }
+.a3 .body { height: 5.24in; display: flex; flex-direction: column; }
+.a3 .grid3 { margin-bottom: 12px; }
+.a3 .body > .two { flex: 1; align-items: stretch; }
+.a3 .col { display: flex; flex-direction: column; }
+.a3 .col.w55 .note { margin-top: auto; }
+.a3 .col.w45 .bullets li { font-size: 12px; line-height: 1.55; margin-bottom: 9px; }
+.a3 table { font-size: 10.4px; }
+.a3 td, .a3 th { padding: 5px 6px; }
 """
 
 
@@ -516,256 +821,193 @@ def build_slides(t, cl: dict) -> str:
     # -------- 1 title --------
     s1 = (
         '<section class="slide title-slide">'
-        '<div class="kicker">ATHENA TECHNOLOGIES INC. / ML ENGINEER SELECTION ASSIGNMENT / PoC REPORT</div>'
+        '<div class="kicker">ML ENGINEER SELECTION ASSIGNMENT — PoC REPORT</div>'
         '<div class="big">変圧器オイル温度の予測 PoC</div>'
         '<div class="sub">数時間先の油温予測は、負荷配分の判断にどこまで価値を出せるか</div>'
-        '<div class="meta">対象データ: ETT（Electricity Transformer Temperature） ETTh1 / ETTh2 / ETTm1 / ETTm2<br>'
-        '想定クライアント: 電力用変圧器の運用・保全を担当する企業（機械学習の知識あり）<br>'
-        '提出物: 実装コード（GitHub Public）および本報告スライド（PDF）</div>'
-        "</section>"
+        '<div class="meta">DATA  ETT（ETTh1 / ETTh2 / ETTm1 / ETTm2） &nbsp;·&nbsp; HORIZON  6h / 24h primary &nbsp;·&nbsp; VALIDATION  12-month rolling-origin<br>'
+        'AUDIENCE  電力用変圧器の運用・保全を担当するクライアント（機械学習の知識あり） &nbsp;·&nbsp; DELIVERABLE  実装コード（GitHub Public）＋本報告スライド（PDF）</div>'
+        '</section>'
     )
 
     # -------- 2 executive summary --------
     kpis = []
-    for st in stations:
-        p = prim.loc[(st, 24)]
-        kpis.append(
-            f'<div class="kpi"><div class="label">24 h先・{st}・Ridge(T)</div>'
-            f'<div class="value">{_pct(p["skill_vs_best_simple"])}</div>'
-            f'<div class="sub">最良単純予測比 / 対persistence {_pct(p["skill_vs_persistence"])}</div></div>'
-        )
-    for st in stations:
-        p = prim.loc[(st, 6)]
-        kpis.append(
-            f'<div class="kpi"><div class="label">6 h先・{st}・Ridge(T)</div>'
-            f'<div class="value">{_pct(p["skill_vs_best_simple"])}</div>'
-            f'<div class="sub">最良単純予測比 / 対persistence {_pct(p["skill_vs_persistence"])}</div></div>'
-        )
+    for h in C.MAIN_HORIZONS:
+        for st in stations:
+            r = prim.loc[(st, h)]
+            kpis.append(
+                f'<div class="kpi"><div class="label">{h}h先 · {st} · Ridge(T)</div>'
+                f'<div class="value">{_pct(r["skill_vs_best_simple"])}</div>'
+                f'<div class="sub">対 最良単純予測比 · 対persistence {_pct(r["skill_vs_persistence"])}</div></div>'
+            )
     a6p = al.get((hot_station, 6, "Ridge"))
     a6s = al.get((hot_station, 6, "GBM"))
     a24p = al.get((hot_station, 24, "Ridge"))
     a24s = al.get((hot_station, 24, "GBM"))
     s2 = _slide(
         "EXECUTIVE SUMMARY",
-        "6時間先の平均予測は有望。ただし24時間先の改善は小さく、高温アラートは現時点で実用外。効果を過大に語らない",
-        '<div class="kpi-row">' + "".join(kpis) + "</div>"
-        + _bullets(
-            [
-                f"<b>主モデル（事前指定）Ridge(T)</b>: 全天候・12か月で、最良単純予測比の削減率は 6h先 {stations[0]} {_pct(P(stations[0],6,'skill_vs_best_simple'))} / {stations[1]} {_pct(P(stations[1],6,'skill_vs_best_simple'))}、24h先 {stations[0]} {_pct(P(stations[0],24,'skill_vs_best_simple'))} / {stations[1]} {_pct(P(stations[1],24,'skill_vs_best_simple'))}。24h先は小さく、特にETTh2は{_pct(P(stations[1],24,'skill_vs_best_simple'))}程度。",
-                f"<b>確認的検定</b>: 主モデルRidge(T)の4比較（2変圧器×6/24h、対persistence）はHolm補正後も{sig_text}（最大 p={_p(holm_max)}）。ただし有意性は効果の大きさを意味しない。",
-                f"<b>ベースラインの注意</b>: ETTh2の6〜12hでは季節ナイーブがpersistenceより強い。12hのRidge(T)は対persistence {_pct(CL.find_row(overall, stations[1], 12, 'T', 'Ridge')['skill_vs_persistence'])}ではなく、最良単純予測比では {_pct(_bskill(overall, stations[1], 12, 'T', 'Ridge')[0])}。本報告は最良単純予測比を主に示す。",
-                f"<b>高温アラート（{hot_station}、余裕幅0℃が主結果、{int(a6p['episodes'])}エピソード）</b>: 6h先は Ridge(T) 早期警告 {_pct_raw(a6p['recall_early'])}、GBM(T) {_pct_raw(a6s['recall_early'])}（中央リード {_num(a6s['median_lead_h'],0)}h）。24h先は Ridge(T) {_pct_raw(a24p['recall_early'])} / GBM(T) {_pct_raw(a24s['recall_early'])}、12h以上前の有用警告は {_pct_raw(a24p['recall_useful'])} / {_pct_raw(a24s['recall_useful'])} にとどまる。",
-                f"<b>安全マージン（q90、最良単純予測比）</b>: 6h先 {hot_station} は {_num(val_cl[(hot_station,6,'Ridge')]['buffer90_best_simple'])}℃ → Ridge(T) {_num(val_cl[(hot_station,6,'Ridge')]['buffer90_model'])}℃（{_num(val_cl[(hot_station,6,'Ridge')]['reduction_vs_best_simple'])}℃削減）。persistence比の削減（{_num(val_cl[(hot_station,6,'Ridge')]['reduction_vs_persistence'])}℃）は過大評価になる。"
-                + (f" 追加モデルLightGBM(T)では {_num(float(ve[(ve.station==hot_station)&(ve.horizon_h==6)&(ve.model=='LightGBM')]['buffer90_best_simple'].iloc[0]))}℃ → {_num(float(ve[(ve.station==hot_station)&(ve.horizon_h==6)&(ve.model=='LightGBM')]['buffer90_model'].iloc[0]))}℃（{_num(float(ve[(ve.station==hot_station)&(ve.horizon_h==6)&(ve.model=='LightGBM')]['reduction_vs_best_simple'].iloc[0]))}℃削減、探索的）。" if len(ve[(ve.station==hot_station)&(ve.horizon_h==6)&(ve.model=='LightGBM')]) else ""),
-                f"<b>月次安定性</b>: 年平均で良くても月単位では崩れる（ETTh1 6hのRidge(T)は2018-01に {_num(ms_cl[(ms_cl.station=='ETTh1')&(ms_cl.horizon_h==6)&(ms_cl.baseline_mode=='best_simple')]['worst_diff_pct'].iloc[0],1)}%）。",
-                f"<b>探索的（付録A1）</b>: LightGBM(T)は6hで ETTh1 {_num(_all_value(t, 'ETTh1', 6, 'LightGBM')[1], 3)}℃（{_pct(_all_value(t, 'ETTh1', 6, 'LightGBM')[0])}）/ ETTh2 {_num(_all_value(t, 'ETTh2', 6, 'LightGBM')[1], 3)}℃（{_pct(_all_value(t, 'ETTh2', 6, 'LightGBM')[0])}）と主モデルを上回るが、主検定外。24hはRidge(T)とEnsemble(V1)が最良のまま。",
-            ]
-        )
-        + '<div class="callout"><b>推奨</b>: まずは6時間先の点予測と予測区間を、外気温を追加した実機パイロットで検証する。24時間先の高温アラートは、実機の限界温度・コスト・余裕幅を事前登録したうえで再評価する。現時点の結果を「一般的な変圧器の運用改善に使える」と主張しない。'
-        '<br><span class="small">注: 主モデルRidge・主設定T・主ホライズン6/24hは事前指定。GBM・B/P設定・他ホライズン・余裕幅スイープは二次的/探索的。高温閾値は開発期間OT 95%分位の代理値。</span></div>',
+        "6時間先の平均予測は有望。ただし24時間先の改善は小さく、高温アラートは現時点で実用外",
+        '<div class="kpi-row">' + "".join(kpis) + '</div>'
+        '<div class="grid3" style="margin-bottom:12px">'
+        f'<div class="panel"><div class="eyebrow">01 / 6h forecast</div><h3>主モデルは有意に改善</h3>'
+        f'<div class="bar-row"><span>ETTh1 6h</span><div class="bar-track"><span class="bar-fill" style="width:{min(100, 100*P(stations[0], 6, "skill_vs_best_simple")/0.5):.0f}%"></span></div><b>{_pct(P(stations[0], 6, "skill_vs_best_simple"))}</b></div>'
+        f'<div class="bar-row"><span>ETTh2 6h</span><div class="bar-track"><span class="bar-fill" style="width:{min(100, 100*P(stations[1], 6, "skill_vs_best_simple")/0.5):.0f}%"></span></div><b>{_pct(P(stations[1], 6, "skill_vs_best_simple"))}</b></div>'
+        f'<p>対 最良単純予測比。主4検定はHolm補正後も{sig_text}（最大 p={_p(holm_max)}）。</p><div class="takeaway">→ 6時間先をパイロットの中心に</div></div>'
+        f'<div class="panel warm"><div class="eyebrow">02 / 24h forecast</div><h3>効果は小さく、実用判断には不足</h3>'
+        f'<div class="bar-row warm"><span>ETTh1 24h</span><div class="bar-track"><span class="bar-fill" style="width:{min(100, 100*P(stations[0], 24, "skill_vs_best_simple")/0.1):.0f}%"></span></div><b>{_pct(P(stations[0], 24, "skill_vs_best_simple"))}</b></div>'
+        f'<div class="bar-row warm"><span>ETTh2 24h</span><div class="bar-track"><span class="bar-fill" style="width:{min(100, 100*P(stations[1], 24, "skill_vs_best_simple")/0.1):.0f}%"></span></div><b>{_pct(P(stations[1], 24, "skill_vs_best_simple"))}</b></div>'
+        f'<p>外気温など追加情報なしに24hの改善幅を広げる根拠は弱い。有意性は効果の大きさを意味しない。</p><div class="takeaway">→ 24hは追加情報なしに伸ばさない</div></div>'
+        f'<div class="panel plain"><div class="eyebrow">03 / high-temperature alert</div><h3>高温アラートは探索段階</h3>'
+        f'<div class="bar-row"><span>6h GBM</span><div class="bar-track"><span class="bar-fill" style="width:{min(100, 100*a6s["recall_early"]):.0f}%"></span></div><b>{_pct_raw(a6s["recall_early"])}</b></div>'
+        f'<div class="bar-row"><span>24h GBM</span><div class="bar-track"><span class="bar-fill" style="width:{min(100, 100*a24s["recall_early"]):.0f}%"></span></div><b>{_pct_raw(a24s["recall_early"])}</b></div>'
+        f'<div class="bar-row"><span>24h Ridge</span><div class="bar-track"><span class="bar-fill" style="width:{min(100, 100*a24p["recall_early"]):.0f}%"></span></div><b>{_pct_raw(a24p["recall_early"])}</b></div>'
+        f'<p>余裕幅0℃の早期警告（{hot_station}）。実コスト・実故障ラベルでの検証はない。</p><div class="takeaway">→ 実コストを決めるまで採用しない</div></div>'
+        '</div>'
+        '<div class="callout dark"><b>推奨</b>: まず6時間先の点予測と予測区間を、外気温を追加した実機パイロットで検証する。'
+        '24時間先の高温アラートは、実機の限界温度・コスト・余裕幅を事前登録してから再評価する。<br>'
+        '<span class="small">主モデルRidge(T)・主設定T・主ホライズン6/24h・主4検定は事前指定。GBM・B/P・他ホライズン・余裕幅スイープは二次/探索。高温閾値は開発期間OT q95の代理値。</span></div>',
+        cls="exec"
     )
 
     # -------- 3 problem & assumptions --------
     s3 = _slide(
         "1. 課題と前提",
-        "問いは『当てられるか』ではなく『負荷配分の判断がどう変わるか』。ただし今回は代理指標までが限界",
-        '<div class="two"><div class="col w45">'
-        + _bullets(
-            [
-                "<b>現状</b>: 運用者は現在の油温と経験則で負荷配分を決めている。数時間先の油温が見積もれないため、上昇に備えて余裕を大きく取り、変圧器の能力を使い切れていない。",
-                "<b>検証</b>: ETTデータで数時間先のOTを予測し、負荷運用の判断にどの程度価値が出せそうかを検証する。",
-                "<b>課題の明示前提</b>: 計画値と実測値の差は1%未満。t=Tの実測負荷を計画値とみなし、t=Tの油温予測に使用してよい。",
-                "<b>クライアント像</b>: 機械学習の知識あり。専門用語可。スライドはメッセージ＆ボディ構成。",
-            ]
-        )
-        + "</div><div class=\"col w55\">"
-        + _table(
-            ["決めた仮定", "内容"],
-            [
-                ["予測ホライズン", "主結果は6h・24h。参考として1/3/12h（1時間データ）、ETTmは6/24hの補助"],
-                ["主モデル/設定", "Ridge(T)を事前指定。T=B＋t=Tの実測負荷（課題の明示許可）<br>B=厳密、P=(t,T]の計画プロファイル（拡張）、GBMは二次"],
-                ["高温基準（代理）", f"開発期間（評価年前）のvalid OT 95%分位。ETTh1 {_num(eda['ETTh1']['alert_threshold_dev_q95'])}℃ / ETTh2 {_num(eda['ETTh2']['alert_threshold_dev_q95'])}℃"],
-                ["データ品質", "31日全列凍結・固着・スパイクを異常として学習・評価から除外（事後判定）。入力センサ固着時は現在値維持にフォールバック"],
-                ["検証期間", "2017-07〜2018-06の12か月。調整・校正・品質判定・アラート閾値は評価開始時点で入手可能なデータのみ"],
-                ["高温の代理評価", "ETTh1は評価年に高温時間0件のため高温警告は未検証。ETTh2のみ15エピソード"],
-            ],
-        )
-        + "</div></div>",
+        "問いは「当てられるか」ではなく「負荷配分の判断がどう変わるか」",
+        '<div class="quote"><div class="eyebrow">CLIENT QUESTION</div>'
+        '<div class="q">この予測で、負荷配分の判断はどう変わるか。どの程度価値があるか。</div>'
+        '<div class="by">想定: クライアント企業からのPoC相談 / 機械学習の知識あり</div></div>'
+        '<div class="grid3">'
+        '<div class="panel"><div class="big">1%未満</div><h3>明示された前提</h3>'
+        '<p>計画値と実測値の差は <b>1%未満</b>。t=Tの実測負荷を計画値とみなし、t=Tの油温予測に使用してよい。<br>'
+        '<span class="small">中間時刻 (t,T) の負荷を計画とみなすP設定は拡張として分離。</span></p><div class="takeaway">→ 前提は明示して進める</div></div>'
+        f'<div class="panel plain"><div class="big">12か月</div><h3>PoCのスコープ</h3>'
+        f'<p>ETTh1 / ETTh2（1時間）を主対象、ETTm1 / ETTm2（15分）は補助。評価は2017-07〜2018-06の12か月。'
+        f'高温閾値は開発期間OT q95（ETTh1 {_num(eda["ETTh1"]["alert_threshold_dev_q95"])}℃ / ETTh2 {_num(eda["ETTh2"]["alert_threshold_dev_q95"])}℃）の代理値。</p><div class="takeaway">→ 2変圧器・12か月の範囲で判定</div></div>'
+        '<div class="panel warm"><div class="big">6h / 24h</div><h3>今回の答え方</h3>'
+        '<p>主モデルは <b>Ridge(T)</b>、主比較は対persistenceの4検定（Holm補正）。'
+        '実運用の効果量は <b>最良単純予測比</b>のMAE削減と安全マージン・高温アラートで示す。'
+        '結論は「有望性の判定」までとし、実機の効果量は次段階で検証する。</p><div class="takeaway">→ 効果量は次段階で検証</div></div>'
+        '</div>'
+        '<div class="callout">前提を満たす範囲でも、データは2変圧器・2年間のみ。容量価値・実コスト・実故障は今回のデータに含まれないため、'
+        '「一般的な変圧器の運用改善に使える」とは主張しない。</div>',
+        cls="problem"
     )
 
     # -------- 4 EDA --------
     f1, f2 = eda.get("ETTh1", {}), eda.get("ETTh2", {})
-    qrows = []
-    for name in C.ALL_DATA:
-        q = qual.loc[name]
-        qrows.append(
-            [
-                name,
-                f"{int(q['rows']):,}",
-                "15分" if q["freq"] == "15min" else "1時間",
-                f"{q['day31_all_channel_flat_dates']}日",
-                f"{_num(q['longest_stuck_hours'],1)}h ({q['longest_stuck_channel']})",
-                f"{q['bad_target_hours']:,} ({100*q['bad_target_share']:.2f}%)",
-            ]
-        )
     s4 = _slide(
-        "2. EDA",
-        "油温は日周期と自己相関が強く、2台で変動の大きさが大きく違う。データには無視できない品質問題がある",
+        "2. EDA — データ品質と構造",
+        "油温は日周期と自己相関が強い。一方で無視できない品質問題と、2台の挙動差がある",
+        '<div class="grid3" style="margin-bottom:13px">'
+        '<div class="panel"><div class="eyebrow">FROZEN DAYS</div><div class="big">14日/年</div>'
+        '<h3>毎月31日の全列凍結</h3><p>両変圧器・両解像度で、毎月31日は全7列が24時間完全に一定。学習・評価から異常targetとして除外する。</p></div>'
+        f'<div class="panel warm"><div class="eyebrow">STUCK SENSOR</div><div class="big">{int(f2.get("longest_stuck_hours", 1025))}h</div>'
+        f'<h3>ETTh2 MUFLの長期固着</h3><p>ETTh2のMUFLは約42.7日連続で固着。OTにもスパイク・長時間一定区間があり、因果フラグとフォールバックが必要。</p></div>'
+        f'<div class="panel plain"><div class="eyebrow">SCALE DIFFERENCE</div><div class="big">{_num(f2.get("mean_abs_change_6h", np.nan) / f1.get("mean_abs_change_6h", np.nan), 1)}倍</div>'
+        f'<h3>ETTh1とETTh2で変動が違う</h3><p>OTの6時間変化の平均絶対値は ETTh1 {_num(f1.get("mean_abs_change_6h"))}℃ / ETTh2 {_num(f2.get("mean_abs_change_6h"))}℃。'
+        f'ETTh1はpersistenceが強く、ETTh2は変動が大きい。</p></div>'
+        '</div>'
         '<div class="two"><div class="col w55">'
-        + _table(["データ", "行数", "間隔", "31日凍結", "最長固着", "異常target行"], qrows)
-        + _img("fig_ot_overview.png", "fig small")
-        + "</div><div class=\"col w45\">"
-        + _bullets(
-            [
-                "<b>4ファイルの関係</b>: ETTh1/ETTh2は1時間値、ETTm1/ETTm2は同じ変圧器の15分値。毎正時の値は一致（ETTh1=ETTm1, ETTh2=ETTm2）。",
-                f"<b>凍結・固着</b>: 両機種とも31日を含む14日が全7列24時間完全に一定。ETTh2のMUFLは1,025時間（約42.7日）固着。OTにもスパイクと長時間一定区間がある。",
-                f"<b>ETTh1とETTh2の違い</b>: OTの時間差標準偏差 {_num(f1.get('ot_std_hourly_diff'))}℃ vs {_num(f2.get('ot_std_hourly_diff'))}℃、6時間変化の平均絶対値 {_num(f1.get('mean_abs_change_6h'))}℃ vs {_num(f2.get('mean_abs_change_6h'))}℃、OTの標準偏差 {_num(f1.get('ot_std'))}℃ vs {_num(f2.get('ot_std'))}℃。ETTh2の方がはるかに変動が大きい。",
-                f"<b>周期性</b>: OTは日周期が強く、24h先ではpersistence＝前日同時刻が強い。ETTh2の6〜12h先では季節ナイーブの方がpersistenceより良い（12h先のpersistence MAEは季節ナイーブより大きい）。",
-                f"<b>負荷との関係</b>: OTとS²の相関は ETTh1 {_num(f1.get('corr_ot_s2'))}、ETTh2 {_num(f2.get('corr_ot_s2'))} と弱い。負荷が主因というより、履歴・周期性・温度の持続性が効く可能性。",
-            ]
-        )
-        + _img("fig_persistence_horizon.png", "fig small")
-        + "</div></div>",
+        + _img("fig_ot_overview.png", "fig main")
+        + '<div class="note">OT時系列と品質監査の概要。31日全列凍結・固着・スパイクは学習・評価から除外し、入力センサ固着時は現在値維持にフォールバックする。</div>'
+        + '</div><div class="col w45">'
+        + '<ul class="bullets">'
+        f'<li><b>4ファイルの関係</b>: ETTh1/ETTh2は同じ変圧器の1時間値、ETTm1/ETTm2は15分値。毎正時の値は一致（ETTh1=ETTm1、ETTh2=ETTm2）。</li>'
+        f'<li><b>周期性</b>: OTは日周期が強く、24h先ではpersistence（前日同時刻）が強い。ETTh2の6〜12h先では季節ナイーブがpersistenceより良い。</li>'
+        f'<li><b>負荷との関係</b>: OTとS²の相関は ETTh1 {_num(f1.get("corr_ot_s2"))} / ETTh2 {_num(f2.get("corr_ot_s2"))} と弱い。負荷より履歴・周期性・温度の持続性が効く可能性。</li>'
+        f'<li><b>品質の除外率</b>: 異常targetは ETTh1 {100 * (q1 := float(qual.loc["ETTh1", "bad_target_share"])):.2f}% / ETTh2 {100 * (q2 := float(qual.loc["ETTh2", "bad_target_share"])):.2f}%。'
+        '件数と割合をスライド・READMEに明記し、全行感度も別途開示する。</li>'
+        + '</ul>'
+        + '<div class="callout warm"><b>EDAの含意</b>: 品質問題を無視するとスコアが歪む。かつ、ETTh1とETTh2で最良の単純予測が違うため、'
+        'persistence比だけでなく「最良単純予測比」で評価する必要がある。</div>'
+        + '</div></div>',
+        cls="eda"
     )
 
     # -------- 5 validation design --------
     s5 = _slide(
         "3. 検証設計",
-        "事前に主モデル・主評価を固定し、単純予測に勝てるかを12か月ローリングで確認。探索は主結果と分離した",
-        '<div class="two"><div class="col w50">'
-        + _bullets(
-            [
-                "<b>12か月ローリングオリジン</b>: 対象月2017-07〜2018-06。各月のモデルは最初の発行時刻（最初の対象時刻−H）までの正解のみで再学習。月末の正解は使わない。",
-                f"<b>事前指定</b>: 主モデル= Ridge（開発検証で{val_n}設定中{val_ridge}設定がRidge最良）、主設定=T（課題の明示許可）、主ホライズン=6h/24h、主比較=2変圧器×2ホライズンの4検定をHolm補正。GBM・B/P・他ホライズン・マージン掃引は二次/探索。",
-                "<b>ベースライン</b>: 現在値維持、前日同時刻（24hでは現在値維持と同一）、24時間移動平均。スキルはpersistenceだけでなく『最良単純予測（3者の最小MAE）』比でも示す。",
-                "<b>調整</b>: RidgeのαとGBMのハイパーパラメータは2017-03〜2017-06の検証MAEで選択。テスト年は見ない。",
-            ]
-        )
-        + "</div><div class=\"col w50\">"
-        + _bullets(
-            [
-                "<b>検定</b>: 絶対誤差差のDiebold–Mariano検定（HAC h−1ラグ、HLN補正）。主4検定はHolm補正、その他の多数比較は探索的に扱う。",
-                "<b>データ品質</b>: 異常targetは採点から除外し、仕様感度として全年のスキルも併記。入力負荷が24h固着またはOTが12h一定なら現在値維持にフォールバックし、フォールバック込み/除くの両方を開示。",
-                "<b>予測区間</b>: GBM分位点回帰（5/95%）＋直近60日のCQR（90%）。被覆率と幅を報告。",
-                "<b>アラート</b>: 代理閾値=q95。過熱エピソード（24h未満の間隔を結合）単位。主結果は余裕幅0℃、早期警告率（onsetより前）・中央リード・precision・誤報/月。余裕幅0〜10℃の掃引は探索用（付録）。",
-                "<b>価値</b>: 片側90%誤差分位q90を必要余裕とし、persistence比と最良単純予測比の両方で削減を算出。さらに仮定つき簡易容量換算（付録定義）を別枠で示す。",
-            ]
-        )
-        + "</div></div>",
+        "事前に主モデル・主評価を固定し、単純予測に勝てるかを12か月ローリングで確認する",
+        '<div class="steps">'
+        '<div class="step"><div class="num">01 / FRAMING</div><h4>情報集合を分離</h4><p><b>B</b> 厳密（tまで） / <b>T</b> B＋t=Tの負荷（主結果） / <b>P</b> (t,T]の計画プロファイル（拡張）。主結果はT。</p></div>'
+        '<div class="step"><div class="num">02 / MODEL</div><h4>モデルを事前指定</h4><p>主モデルは <b>Ridge(T)</b>（開発検証で過半数設定がRidge最良）。GBM(T)は二次、深層・追加モデルは探索。</p></div>'
+        '<div class="step"><div class="num">03 / VALIDATION</div><h4>12か月ローリング</h4><p>対象月2017-07〜2018-06。各月、最初の発行時刻（対象時刻−H）までの正解のみで再学習。月末の正解は使わない。</p></div>'
+        '<div class="step"><div class="num">04 / DECISION</div><h4>検定と探索を分離</h4><p>主4検定（2変圧器×6/24h、対persistence）をHolm補正。DM検定・bootstrap CIを付け、追加検証は探索として扱う。</p></div>'
+        '</div>'
+        '<div class="grid2">'
+        '<div class="panel"><div class="big">3種</div><h3>ベースラインと評価指標</h3>'
+        '<p><b>単純予測</b>は Persistence / 前日同時刻（SeasonalNaive）/ 24時間移動平均（MovingAvg24）。'
+        'スキルは <b>対persistence</b> と <b>最良単純予測比</b>（3者の最小MAE比）の両方を表示する。'
+        '主指標は MAE、DM検定、日次ブロックbootstrap 95%CI。</p><div class="chips"><span>MAE</span><span>DM検定</span><span>95%CI</span></div><div class="takeaway">→ 単一ベースラインに依存しない</div></div>'
+        '<div class="panel warm"><div class="big">品質</div><h3>品質・リーク・感度</h3>'
+        '<p>異常targetは事後判定で採点から除外し、全行感度も併記。開発データのみで HP・校正・閾値を決定。'
+        '入力センサ固着時は現在値維持にフォールバックし、フォールバック込み／除くの両方を開示する。</p><div class="chips"><span>異常target除外</span><span>フォールバック</span><span>CQR校正</span></div><div class="takeaway">→ 品質とリークを分けて開示</div></div>'
+        '</div>'
+        '<div class="callout dark"><b>リーク防止の要点</b>: 学習・HP調整・CQR校正・品質判定・アラート閾値は、評価年の情報を使わない。'
+        '主モデルと主検定をテスト後に差し替えない。<span class="small">評価用の追加モデル・確率アラート・余裕幅スイープは付録に分離。</span></div>',
+        cls="design"
     )
 
     # -------- 6 model & features + ablation --------
-    imp_rows = []
-    sub_imp = imp[imp.framing == "T"].copy()
-    for st in stations:
-        for h in C.MAIN_HORIZONS:
-            g = sub_imp[(sub_imp.station == st) & (sub_imp.horizon_h == h)]
-            if not len(g):
-                continue
-            full = float(g["val_MAE_full"].iloc[0])
-            parts = []
-            for grp in ("OT history", "Past loads", "Load at T / plan", "Calendar"):
-                gg = g[g.removed_group == grp]
-                if len(gg):
-                    parts.append(f"{grp}: {_num(float(gg['delta_MAE'].iloc[0]),3)}")
-            imp_rows.append([st, f"{h}", _num(full, 3), "<br>".join(parts)])
     imp_notes = []
     for st in stations:
         for h in C.MAIN_HORIZONS:
-            g = sub_imp[(sub_imp.station == st) & (sub_imp.horizon_h == h)].sort_values("delta_MAE", ascending=False)
-            if not len(g):
-                continue
-            top, bottom = g.iloc[0], g.iloc[-1]
-            imp_notes.append(
-                f"{st} {h}h: 最大 <b>{top['removed_group']}</b>（除去で検証MAE {top['delta_MAE']:+.3f}℃）、最小 {bottom['removed_group']}（{bottom['delta_MAE']:+.3f}℃）"
-            )
+            g = imp[(imp.station == st) & (imp.horizon_h == h) & (imp.framing == "T")].sort_values("delta_MAE", ascending=False)
+            if len(g):
+                top, bottom = g.iloc[0], g.iloc[-1]
+                imp_notes.append(
+                    f"{st} {h}h: 最大 <b>{top['removed_group']}</b>（除去で検証MAE {top['delta_MAE']:+.3f}℃）、"
+                    f"最小 {bottom['removed_group']}（{bottom['delta_MAE']:+.3f}℃）"
+                )
     s6 = _slide(
         "4. モデルと特徴量",
-        "特徴量の寄与は変圧器で異なる。負荷特徴は小さいか負で、ETTh2 6hはカレンダー依存が突出している",
-        '<div class="two"><div class="col w50">'
-        + _bullets(
-            [
-                "<b>目的変数</b>: ΔOT = OT(T) − OT(t)。水準より定常性が高く年次ドリフトの影響を受けにくい。",
-                "<b>特徴量（B）</b>: OT履歴（差分1〜168h、24h/168h平均からの乖離、標準偏差、範囲）、負荷履歴（6チャネル現在値、S²=HUFL²+HULL²の指数平滑3/12/48h、差分・平均・最大）、Tのカレンダー。",
-                "<b>T設定</b>: 上記＋t=Tの負荷（6チャネル、S²）。<b>P設定（拡張）</b>: ＋(t,T]のS²平均・最大・指数平滑の前進値。",
-                "<b>モデル</b>: Ridge（標準化＋L2）を主モデル、HistGradientBoostingRegressor（sklearn）を二次モデルとする。15分データはRidgeのみ補助検証。深層モデル・物理グレーボックス・アンサンブルは未実施（限界参照）。",
-            ]
-        )
-        + '<div class="note">開発検証（2017-03〜06）のRidge(T)に対する特徴量グループのleave-one-group-out（再学習あり）。値は除去時の検証MAE増加（℃、大きいほど寄与が大きい、負は除去で改善）。</div>'
-        + "</div><div class=\"col w50\">"
-        + _table(["データ", "先(h)", "検証MAE(full)", "グループ除去時のMAE増加"], imp_rows)
-        + "<div class=\"callout\"><b>読み方</b>: 寄与が最大のグループは設定で異なる（以下）。"
-        + "<br>".join(imp_notes)
-        + "<br>負荷履歴・t=Tの負荷の寄与は小さく、除去で改善する場合すらある。特にETTh2 6h(T)はカレンダー除去で検証MAEが大きく増加し、季節・時刻への依存が強い（年をまたぐ運用・気候変化で崩れるリスク）。「物理に基づく負荷特徴を入れれば伸びる」という主張は今回のデータでは支持されない。</div>"
-        + _img("fig_seasonal_daily.png", "fig small")
-        + "</div></div>",
+        "特徴量の寄与は変圧器で異なる。負荷特徴は小さいか負で、ETTh2 6hはカレンダー依存が強い",
+        '<div class="two"><div class="col w55">'
+        + _img("fig_feature_groups.png", "fig main")
+        + '<div class="note">開発検証（2017-03〜06）のleave-one-group-out。値はグループ除去時の検証MAE増加（℃、大きいほど寄与が大きい、負は除去で改善）。</div>'
+        + '</div><div class="col w45">'
+        + '<div class="panel" style="margin-bottom:10px"><h3>モデル / 特徴量</h3>'
+        + '<p>目的変数は <b>ΔOT = OT(T) − OT(t)</b>。主モデルは標準化＋L2の <b>Ridge(T)</b>、二次は HistGradientBoostingRegressor。'
+        + '特徴量は OT履歴（差分・移動平均・標準偏差・範囲）、負荷履歴（S² = HUFL²+HULL²）、t=Tの負荷、Tのカレンダー。</p></div>'
+        + '<ul class="bullets">'
+        + ''.join(f'<li>{n}</li>' for n in imp_notes)
+        + '<li><b>読み方</b>: ETTh1はOT履歴、ETTh2 6hはカレンダーの寄与が大きい。負荷履歴・t=Tの負荷は小さいか負で、'
+        '「物理に基づく負荷特徴を入れれば伸びる」という主張は今回のデータでは支持されない。</li>'
+        + '<li><b>運用リスク</b>: ETTh2 6hのカレンダー依存は季節・時刻への過適合リスク。気候変化や年をまたぐ運用では崩れ得る。</li>'
+        + '</ul></div></div>',
+        cls="features"
     )
 
     # -------- 7 main results --------
-    rows7 = []
-    for st in stations:
-        for h in C.HORIZONS_HOURLY:
-            p = CL.find_row(overall, st, h, "-", "Persistence")
-            sn = CL.find_row(overall, st, h, "-", "SeasonalNaive")
-            ma = CL.find_row(overall, st, h, "-", "MovingAvg24")
-            bs = CL.best_simple_baseline(overall, st, h)
-            rb = CL.find_row(overall, st, h, "B", "Ridge")
-            rt = CL.find_row(overall, st, h, "T", "Ridge")
-            gt = CL.find_row(overall, st, h, "T", "GBM")
-            if p is None or bs is None:
-                continue
-            def sb(r):
-                if r is None:
-                    return "—"
-                return _pct(1 - r["MAE"] / bs["MAE"])
-            star = ""
-            if (st, h) in prim.index:
-                star = " *" if prim.loc[(st, h), "DM_p_holm_family"] < 0.05 else ""
-            rows7.append(
-                [
-                    st, h, _num(p["MAE"]), _num(sn["MAE"]), _num(ma["MAE"]), f"{_num(bs['MAE'])} ({bs['model'][:4]})",
-                    _num(rt["MAE"]) if rt is not None else "—",
-                    _pct(rt["skill_vs_persistence"]) if rt is not None else "—",
-                    f"{sb(rt)}{star}", sb(gt), sb(rb),
-                ]
+    result_cards = []
+    for h in C.MAIN_HORIZONS:
+        for st in stations:
+            r = prim.loc[(st, h)]
+            ci_low = r.get("skill_ci_low", np.nan)
+            ci_high = r.get("skill_ci_high", np.nan)
+            ci_txt = f"95%CI {_pct_raw(ci_low)}–{_pct_raw(ci_high)}" if pd.notna(ci_low) and pd.notna(ci_high) else "95%CI —"
+            result_cards.append(
+                f'<div class="result"><div class="label">{st} · {h}h · Ridge(T)'
+                f'<span class="tag">Holm p&lt;0.05</span></div>'
+                f'<div class="value">{_pct(r["skill_vs_best_simple"])}</div>'
+                f'<div class="sub">対 最良単純予測比 / MAE {_num(r["MAE"])}℃ / 対persistence {_pct(r["skill_vs_persistence"])}<br>'
+                f'[{ci_txt}]</div></div>'
             )
-    prim_rows = []
-    for _, r in pt[pt.family == "primary"].sort_values(["station", "horizon_h"]).iterrows():
-        ci_low = r.get("skill_ci_low", np.nan)
-        ci_high = r.get("skill_ci_high", np.nan)
-        ci_txt = f"{_pct(r['skill_vs_persistence'])}<br><span class='small'>[CI {_pct_raw(ci_low)}–{_pct_raw(ci_high)}]</span>" if pd.notna(ci_low) and pd.notna(ci_high) else _pct(r["skill_vs_persistence"])
-        prim_rows.append(
-            [
-                r["station"], f"{int(r['horizon_h'])}", _num(r["MAE"]), _num(r["persistence_MAE"]),
-                ci_txt, f"{_num(r['best_simple_MAE'])} ({r['best_simple_model'][:4]})",
-                _pct(r["skill_vs_best_simple"]), _p(r["DM_p"]), _p(r["DM_p_holm_family"]),
-            ]
-        )
     s7 = _slide(
         "5. 主結果 — 平均精度",
-        "事前指定Ridge(T)は6/24hとも有意に改善。ただし24hは小さく、12h ETTh2も最良単純比では約1割",
+        "Ridge(T)は6/24hとも有意に改善。ただし24hは小さく、実用判断には不足",
         '<div class="two"><div class="col w54">'
-        + "<b>確認的結果（Ridge(T)、対persistence、主4検定をHolm補正）</b>"
-        + _table(["データ", "先(h)", "MAE", "Persist.", "対pers [95%CI]", "最良単純", "対最良単純", "DM p", "Holm p"], prim_rows)
-        + "<b>全ホライズン（スキルは最良単純予測比。* は主Holm p<0.05）</b>"
-        + _table(
-            ["データ", "先", "Persist.", "季節NA", "MA24", "最良単純", "Ridge(T)", "対pers", "Ridge(T)対最良", "GBM(T)対最良", "Ridge(B)対最良"],
-            rows7,
-            cls="compact",
-        )
-        + f'<div class="note">赤字/太字は最良単純予測比。ETTh2の6h/12hでは季節ナイーブがpersistenceより強く、persistence比だけだと改善を過大に見せる（例: 12h Ridge(T) 対pers {_pct(CL.find_row(overall, "ETTh2", 12, "T", "Ridge")["skill_vs_persistence"])} → 対最良単純 {_pct(_bskill(overall, "ETTh2", 12, "T", "Ridge")[0])}）。</div>'
-        + "</div><div class=\"col w46\">"
-        + _img("fig_results_skill.png", "fig")
-        + _bullets(
-            [
-                f"<b>24h</b>: Ridge(T)は ETTh1 {_pct(P(stations[0],24,'skill_vs_persistence'))}、ETTh2 {_pct(P(stations[1],24,'skill_vs_persistence'))}（対persistence=対最良単純）。効果は小さく、実用には追加情報が必要。",
-                f"<b>6h</b>: Ridge(T) 対最良単純は ETTh1 {_pct(P(stations[0],6,'skill_vs_best_simple'))}、ETTh2 {_pct(P(stations[1],6,'skill_vs_best_simple'))}。ETTh2はpersistence比だと {_pct(P(stations[1],6,'skill_vs_persistence'))} に見えるが、季節ナイーブ比では {_pct(P(stations[1],6,'skill_vs_best_simple'))}。",
-                f"<b>二次モデルGBM(T)</b>: 6hは ETTh1 {_pct(S(stations[0],6,'skill_vs_best_simple'))}、ETTh2 {_pct(S(stations[1],6,'skill_vs_best_simple'))} でRidge(T)を上回る場面がある一方、24hは ETTh1 {_pct(S(stations[0],24,'skill_vs_best_simple'))}、ETTh2 {_pct(S(stations[1],24,'skill_vs_best_simple'))}。主モデルをテスト後に差し替えない。",
-                f"<b>ETTh1とETTh2の差</b>: ETTh2はOTの6h変化が大きくpersistenceが弱いため、相対スキルが大きく見える。ETTh1はもともとpersistenceが強い。",
-                f"<b>探索的（付録A1）</b>: LightGBM(T)は6hで ETTh1 {_pct(_all_value(t, 'ETTh1', 6, 'LightGBM')[0])} / ETTh2 {_pct(_all_value(t, 'ETTh2', 6, 'LightGBM')[0])} と主モデルを上回る。主モデル・主検定はRidge(T)のまま。",
-            ]
-        )
-        + "</div></div>",
+        + '<div class="result-grid">' + "".join(result_cards) + '</div>'
+        + '<div class="panel plain" style="margin-top:12px"><h3>二次モデル GBM(T) と解釈</h3>'
+        + f'<p>6h: ETTh1 最良単純比 {_pct(S(stations[0], 6, "skill_vs_best_simple"))} / ETTh2 {_pct(S(stations[1], 6, "skill_vs_best_simple"))}、'
+        + f'24h: ETTh1 {_pct(S(stations[0], 24, "skill_vs_best_simple"))} / ETTh2 {_pct(S(stations[1], 24, "skill_vs_best_simple"))}。'
+        + f'主4検定はHolm補正後すべて有意（最大 p={_p(holm_max)}）。<b>有意性は効果の大きさを意味しない</b>。'
+        + f'ETTh2 12hは対persistence {_pct(CL.find_row(overall, "ETTh2", 12, "T", "Ridge")["skill_vs_persistence"])} だが最良単純比では {_pct(_bskill(overall, "ETTh2", 12, "T", "Ridge")[0])}。</p></div>'
+        + '</div><div class="col w46">'
+        + _img("fig_results_skill.png", "fig main")
+        + '<div class="note">全ホライズンのMAE削減率（最良単純予測比）。24hは改善幅が小さく、12hのETTh2はpersistence比だけだと効果を過大評価する。'
+        '主結果の解釈は主4検定と対最良単純比で行う。探索モデルの詳細は付録A1・A2。</div>'
+        + '</div></div>',
+        cls="results"
     )
 
     # -------- 7d extra literature-inspired models (exploratory) --------
@@ -931,220 +1173,135 @@ def build_slides(t, cl: dict) -> str:
         return _pct_raw(float(x["detection_rate"].iloc[0])) if len(x) else "—"
     s7c = _slide(
         "A3. 異常検知 — 残差ベース（探索的）",
-        "因果的な適応閾値で誤報は減るが、小さい冷却異常の検出は落ちる。トレードオフのまま探索段階",
-        '<div class="two"><div class="col w46">'
-        + "<b>合成冷却故障（+Δ℃を12hランプ＋36h保持で付加）の検出率</b>"
+        "因果的な適応閾値で誤報は減るが、小さい冷却異常の検出は落ちる",
+        '<div class="grid3" style="margin-bottom:12px">'
+        f'<div class="panel"><div class="eyebrow">FALSE ALARMS / MONTH</div><div class="big">{_num(float(fix2["clean_alarms_per_month"].iloc[0]),2)} → {_num(float(adapt2["clean_alarms_per_month"].iloc[0]),2)}</div><h3>{hot_station} クリーン誤報</h3><p>固定q99から因果30d q99.9へ。残差分布の変化に追従できる。</p><div class="takeaway">→ 誤報は約1回/月まで低下</div></div>'
+        f'<div class="panel warm"><div class="eyebrow">DETECTION · +3℃</div><div class="big">{_det(fix2,3.0)} → {_det(adapt2,3.0)}</div><h3>小さい冷却異常</h3><p>+5℃は {_det(fix2,5.0)} → {_det(adapt2,5.0)}。適応則は小故障の検出で劣る。</p><div class="takeaway">→ 検出と誤報のトレードオフ</div></div>'
+        '<div class="panel plain"><div class="eyebrow">VALIDATION LIMIT</div><div class="big">合成のみ</div><h3>実故障ラベルなし</h3><p>+Δ℃を12hランプ＋36h保持で付加した合成故障。冷却方式・故障コストは未検証。</p><div class="takeaway">→ 実故障での検証が必要</div></div>'
+        '</div>'
+        '<div class="two"><div class="col w55">'
+        + "<b>合成冷却故障の検出率（後半2018-01〜06）</b>"
         + _table(["データ", "閾値規則", "クリーン誤報/月"] + [f"+{d:.0f}℃" for d in sizes], anom_rows)
-        + f'<div class="note">信号: 6h先 Ridge(T) 予測の残差（実測−予測）。固定q99は6h移動平均・2017-07〜12で較正、因果則は24h移動平均・過去30日の99.8%分位を1時間ごとに更新（shift 1h）。後半2018-01〜06で評価。'
-        '合成故障は実測OTに加算する仮想的なもので、実故障・実メンテナンス履歴のラベルではない。判定は移動平均が閾値超え。</div>'
-        + "</div><div class=\"col w54\">"
-        + _bullets(
-            [
-                f"<b>誤報の改善</b>: {hot_station} のクリーン誤報は固定q99 {_num(float(fix2['clean_alarms_per_month'].iloc[0]),2)}回/月 → 因果30d q99.9 {_num(float(adapt2['clean_alarms_per_month'].iloc[0]),2)}回/月。残差分布の変化に追従できる。",
-                f"<b>検出とのトレードオフ</b>: {hot_station} の適応則検出率は +3℃ {_det(adapt2,3.0)}、+5℃ {_det(adapt2,5.0)}、+8℃ {_det(adapt2,8.0)}、+12℃ {_det(adapt2,12.0)}、+20℃ {_det(adapt2,20.0)}。固定q99（+3℃ {_det(fix2,3.0)}、+5℃ {_det(fix2,5.0)}、+8℃ {_det(fix2,8.0)}）より小さい故障に弱い。",
-                "<b>ETTh1</b>: 適応則でも +3℃ 95%以上を検出し、誤報は約1回/月。ETTh2は残差のばらつきが大きく、閾値を上げざるを得ない。",
-                "<b>限界</b>: 実故障ラベル・故障コスト・冷却方式がない。合成加算の単純モデル。実運用の異常検知モデルではなく、『残差に信号はあるが閾値設計が課題』まで。",
-                "<b>探索的</b>: 主結果・主検定には含めない。固定q99の詳細と全故障サイズは outputs/tables/results_anomaly.csv。",
-            ]
-        )
-        + "</div></div>",
+        + '<div class="note">信号: 6h先 Ridge(T) 予測の残差（実測−予測）。固定q99は6h移動平均・2017-07〜12で較正、因果則は24h移動平均・過去30日の99.8%分位を1時間ごとに更新（shift 1h）。判定は移動平均が閾値超え。</div>'
+        + '</div><div class="col w45">'
+        + _bullets([
+            "<b>ETTh1</b>: 適応則でも +3℃ 95%以上を検出し、誤報は約1回/月。",
+            f"<b>ETTh2 の検出率</b>: +3℃ {_det(adapt2,3.0)}、+5℃ {_det(adapt2,5.0)}、+8℃ {_det(adapt2,8.0)}、+12℃ {_det(adapt2,12.0)}、+20℃ {_det(adapt2,20.0)}。固定q99は +3℃ {_det(fix2,3.0)}、+5℃ {_det(fix2,5.0)}。",
+            "<b>読み方</b>: 残差に信号はあるが、閾値設計と実故障データが課題。主結果・主検定には含めない。",
+        ])
+        + '</div></div>',
+        cls="a3",
     )
 
     # -------- 8 monthly stability --------
-    ms_rows = []
-    for st in stations:
-        for h in (6, 12, 24):
-            r = ms_cl[
-                (ms_cl.station == st) & (ms_cl.horizon_h == h) & (ms_cl.baseline_mode == "best_simple")
-            ]
-            rp = ms_cl[
-                (ms_cl.station == st) & (ms_cl.horizon_h == h) & (ms_cl.baseline_mode == "persistence")
-            ]
-            if not len(r):
-                continue
-            r = r.iloc[0]
-            rp = rp.iloc[0] if len(rp) else r
-            ms_rows.append(
-                [
-                    st, f"{h}", r["baseline"], f"{int(r['wins'])}/{int(r['months'])}", _pct(r["median_skill_pct"]/100),
-                    f"{r['worst_month']} ({_num(r['worst_diff_pct'],1)}%)", _pct(rp["median_skill_pct"]/100),
-                ]
-            )
+    ms_bs = ms_cl[ms_cl.baseline_mode == "best_simple"]
+    e1_6 = ms_bs[(ms_bs.station == stations[0]) & (ms_bs.horizon_h == 6)].iloc[0]
+    e2_24 = ms_bs[(ms_bs.station == stations[1]) & (ms_bs.horizon_h == 24)].iloc[0]
     s8 = _slide(
         "6. 月次安定性",
-        "年平均の改善は月ごとに均一ではない。冬の月に大きく崩れる設定があり、監視と再学習なしには運用できない",
-        '<div class="two"><div class="col w50">'
-        + "<b>Ridge(T)の月次スキル（対最良単純予測）</b>"
-        + _table(["データ", "先(h)", "基準", "勝った月", "中央値", "最悪月", "対pers中央値"], ms_rows)
-        + _bullets(
-            [
-                f"ETTh1 6hは2018-01に大きく負ける（{_num(ms_cl[(ms_cl.station=='ETTh1')&(ms_cl.horizon_h==6)&(ms_cl.baseline_mode=='best_simple')]['worst_diff_pct'].iloc[0],1)}%）。年平均の改善は特定月の寄与が大きい。",
-                f"ETTh2 24hは{int(ms_cl[(ms_cl.station=='ETTh2')&(ms_cl.horizon_h==24)&(ms_cl.baseline_mode=='best_simple')]['wins'].iloc[0])}/{int(ms_cl[(ms_cl.station=='ETTh2')&(ms_cl.horizon_h==24)&(ms_cl.baseline_mode=='best_simple')]['months'].iloc[0])}か月しか勝てず、最悪月は {_num(ms_cl[(ms_cl.station=='ETTh2')&(ms_cl.horizon_h==24)&(ms_cl.baseline_mode=='best_simple')]['worst_diff_pct'].iloc[0],1)}%。",
-                "月ごとの結果は全12か月を outputs/tables/results_monthly.csv に保存している。",
-            ]
-        )
-        + "</div><div class=\"col w50\">"
-        + _img("fig_monthly_skill.png", "fig")
-        + '<div class="note">y軸は月次MAEの削減率（%、正で改善）。基準は各ホライズンの最良単純予測（6h/12h ETTh2は季節ナイーブ、それ以外はpersistenceか季節ナイーブ）。年平均の表だけを見ると最悪月の崩れを見落とす。</div>'
-        + "</div></div>",
+        "年平均の改善は月ごとに均一ではない。冬の月に大きく崩れる設定があり、監視と再学習が必要",
+        '<div class="grid3" style="margin-bottom:10px">'
+        f'<div class="panel"><div class="eyebrow">WIN RATE</div><div class="big">{int(e1_6["wins"])}/{int(e1_6["months"])}</div>'
+        f'<h3>ETTh1 6h の勝率</h3><p>対最良単純予測。中央値 {_pct(e1_6["median_skill_pct"] / 100)}。'
+        f'ETTh2 24h は {int(e2_24["wins"])}/{int(e2_24["months"])} か月。</p></div>'
+        f'<div class="panel warm"><div class="eyebrow">WORST MONTH</div><div class="big">{_num(e1_6["worst_diff_pct"], 1)}%</div>'
+        f'<h3>ETTh1 6h · 2018-01</h3><p>年平均で良くても、単月では大きく負ける。ETTh2 24h の最悪月は '
+        f'{_num(e2_24["worst_diff_pct"], 1)}%。</p></div>'
+        '<div class="panel plain"><div class="eyebrow">OPERATIONS</div><h3>運用への含意</h3>'
+        '<p>月次の監視、再学習、ドリフト検知をセットで運用する。年平均の改善だけで「安定して使える」と判断しない。</p></div>'
+        '</div>'
+        + _img("fig_monthly_skill.png", "fig main")
+        + '<div class="note">月次MAEの削減率（%、正で改善）。基準は各ホライズンの最良単純予測（ETTh2 6h/12hは季節ナイーブ、それ以外はpersistenceまたは季節ナイーブ）。'
+        '全12か月の値は outputs/tables/results_monthly.csv。</div>'
     )
 
     # -------- 9 high-temp & alerts --------
-    hot_rows = []
-    for st in stations:
-        for h in C.MAIN_HORIZONS:
-            p = CL.find_row(overall, st, h, "-", "Persistence")
-            rr = CL.find_row(overall, st, h, "T", "Ridge")
-            gg = CL.find_row(overall, st, h, "T", "GBM")
-            if p is None:
-                continue
-            if p["n_hot"] == 0:
-                hot_rows.append([st, h, 0, "—", "—", "—", "高温データなし"])
-            else:
-                hot_rows.append(
-                    [st, h, int(p["n_hot"]), _num(p["MAE_hot_persistence"]), _num(rr["MAE_hot"]), _num(gg["MAE_hot"]), "Ridge(T) / GBM(T)"]
-                )
-    al_rows = []
-    for h in C.MAIN_HORIZONS:
-        for model in (CL.PRIMARY_MODEL, CL.SECONDARY_MODEL):
-            a = al.get((hot_station, h, model))
-            if a is None:
-                continue
-            al_rows.append(
-                [
-                    h, model + "(T)", int(a["episodes"]), _pct_raw(a["recall_early"]),
-                    f"{_pct_raw(a['recall_early_ci_lo'])}–{_pct_raw(a['recall_early_ci_hi'])}",
-                    _num(a["median_lead_h"], 0),
-                    f"{_pct_raw(a['recall_useful'])} ({a['useful_lead_h']}h+)",
-                    _num(a["precision"]), _num(a["false_alarms_per_month"]),
-                ]
-            )
-        for name in ("Persistence", "SeasonalNaive"):
-            a = alerts[
-                (alerts.station == hot_station) & (alerts.horizon_h == h) & (alerts.framing == "-")
-                & (alerts.model == name) & (alerts.margin == 0)
-            ]
-            if len(a):
-                a = a.iloc[0]
-                al_rows.append([h, name, int(a["episodes"]), _pct_raw(a["recall_early"]), f"{_pct_raw(a['recall_early_ci_lo'])}–{_pct_raw(a['recall_early_ci_hi'])}", _num(a["median_lead_h"], 0), f"{_pct_raw(a['recall_useful'])} ({min(12,max(1,h//2))}h+)", _num(a["precision"]), _num(a["false_alarms_per_month"])])
-    lgb_alert_bits = []
-    if len(al_extra):
-        for hh in C.MAIN_HORIZONS:
-            g = al_extra[(al_extra.station == hot_station) & (al_extra.horizon_h == hh) & (al_extra.model == "LightGBM")]
-            if len(g):
-                g = g.iloc[0]
-                lgb_alert_bits.append(
-                    f"{hh}h早期 {_pct_raw(g['recall_early'])}（CI {_pct_raw(g['recall_early_ci_lo'])}–{_pct_raw(g['recall_early_ci_hi'])}、中央リード {_num(g['median_lead_h'],1)}h、precision {_num(g['precision'],3)}、誤報 {_num(g['false_alarms_per_month'],2)}回/月）"
-                )
-    p24_90 = prob[(prob.station == hot_station) & (prob.horizon_h == 24) & (prob.model == "GBM-q90") & (prob.upper_kind == "raw")] if len(prob) else pd.DataFrame()
-    p24_90 = p24_90.iloc[0] if len(p24_90) else None
-    p24_conf90 = prob[(prob.station == hot_station) & (prob.horizon_h == 24) & (prob.model == "GBM-q90") & (prob.upper_kind == "conformal")] if len(prob) else pd.DataFrame()
-    p24_conf90 = p24_conf90.iloc[0] if len(p24_conf90) else None
-    prob_bullet = (
-        f"<b>確率ベース（付録A7）</b>: 24h点予測の余裕幅0℃は早期 {_pct_raw(a24s['recall_early'])}（12h以上 {_pct_raw(a24s['recall_useful'])}）だが、"
-        f"90%上限（q90 raw）なら早期 {_pct_raw(p24_90['recall_early'])}（12h以上 {_pct_raw(p24_90['recall_useful'])}、中央リード {_num(p24_90['median_lead_h'],0)}h）、誤報 {_num(p24_90['false_alarms_per_month'],2)}回/月。"
-        "誤報コスト次第の候補。"
-        if p24_90 is not None
-        else ""
-    )
     hot6_p = CL.find_row(overall, hot_station, 6, "-", "Persistence")
     hot6_r = CL.find_row(overall, hot_station, 6, "T", "Ridge")
     hot6_g = CL.find_row(overall, hot_station, 6, "T", "GBM")
     hot24_p = CL.find_row(overall, hot_station, 24, "-", "Persistence")
     hot24_r = CL.find_row(overall, hot_station, 24, "T", "Ridge")
     hot24_g = CL.find_row(overall, hot_station, 24, "T", "GBM")
+    q90_24 = None
+    q90_24c = None
+    if len(prob):
+        g = prob[(prob.station == hot_station) & (prob.horizon_h == 24) & (prob.model == "GBM-q90") & (prob.upper_kind == "raw")]
+        if len(g):
+            q90_24 = g.iloc[0]
+        g = prob[(prob.station == hot_station) & (prob.horizon_h == 24) & (prob.model == "GBM-q90") & (prob.upper_kind == "conformal")]
+        if len(g):
+            q90_24c = g.iloc[0]
+    q90_txt = ""
+    if q90_24 is not None:
+        q90_txt = (
+            f"90%上限（q90 raw、付録A7）なら早期 {_pct_raw(q90_24['recall_early'])}・12h以上 {_pct_raw(q90_24['recall_useful'])}・"
+            f"誤報 {_num(q90_24['false_alarms_per_month'], 2)}回/月まで改善（探索的）。"
+            "ただし誤報2〜4回/月を許容できるかの実コスト検証はない。"
+        )
     s9 = _slide(
         "7. 高温域とアラート",
-        "6時間先は高温域も大きく改善するが、24時間先の高温アラートは余裕幅0℃では実用外。モデルで結果が大きく違う",
-        '<div class="two"><div class="col w47">'
-        + f"<b>高温時間帯のMAE（高温 = 開発期間q95超え、{hot_station}は{int(hot24_p['n_hot'])}時間）</b>"
-        + _table(["データ", "先(h)", "高温時間", "Persist.", "Ridge(T)", "GBM(T)", "モデル"], hot_rows)
-        + f"<b>アラート主結果: {hot_station}、余裕幅0℃、{int(al.get((hot_station,24,'Ridge'), {'episodes':0})['episodes'])}エピソード</b>"
-        + _table(["先(h)", "モデル", "エピソード", "早期警告率", "95%CI", "中央リード(h)", "有用警告率", "precision", "誤報/月"], al_rows)
-        + '<div class="note">早期警告率 = onsetより前に1回以上警告できたエピソードの割合。有用警告率の基準は min(12, H/2) 時間前（6hは3h、24hは12h）。誤報/月は連続警告時間を1アラームに集約。'
-        f"ETTh1は評価年に高温時間0件のため未検証。CIはエピソードのブートストラップ（{int(al.get((hot_station,24,'Ridge'), {'episodes':15})['episodes'])}件）。</div>"
-        + "</div><div class=\"col w53\">"
-        + _bullets(
-            [
-                f"<b>高温MAE</b>: 6h先は {hot_station} で Persistence {_num(hot6_p['MAE_hot_persistence'])}℃ → Ridge(T) {_num(hot6_r['MAE_hot'])}℃ / GBM(T) {_num(hot6_g['MAE_hot'])}℃ と大きく改善。24h先は Persistence {_num(hot24_p['MAE_hot_persistence'])}℃ に対し Ridge(T) {_num(hot24_r['MAE_hot'])}℃ / GBM(T) {_num(hot24_g['MAE_hot'])}℃ で、改善しない。",
-                f"<b>6hアラート</b>: Ridge(T) は早期警告率 {_pct_raw(a6p['recall_early'])}（CI {_pct_raw(a6p['recall_early_ci_lo'])}–{_pct_raw(a6p['recall_early_ci_hi'])}、中央リード {_num(a6p['median_lead_h'],0)}h）、GBM(T) は {_pct_raw(a6s['recall_early'])}（CI {_pct_raw(a6s['recall_early_ci_lo'])}–{_pct_raw(a6s['recall_early_ci_hi'])}、中央リード {_num(a6s['median_lead_h'],0)}h）。モデルで大きく異なり、Ridgeは弱い。",
-                f"<b>24hアラート</b>: Ridge(T) 早期 {_pct_raw(a24p['recall_early'])}（12h以上 {_pct_raw(a24p['recall_useful'])}、中央リード {_num(a24p['median_lead_h'],0)}h）、GBM(T) 早期 {_pct_raw(a24s['recall_early'])}（12h以上 {_pct_raw(a24s['recall_useful'])}、中央リード {_num(a24s['median_lead_h'],0)}h）。<b>翌日計画に使える水準ではない</b>。",
-                f"<b>追加モデルLightGBM(T)のアラート（探索的）</b>: " + (" / ".join(lgb_alert_bits) if lgb_alert_bits else "—") + f"。6hはRidge(T)より良いがGBM(T)（早期{_pct_raw(a6s['recall_early'])}）には届かない。",
-                prob_bullet,
-                "<b>余裕幅スイープ</b>: 余裕幅を足すと警告率は上がるが誤報も増える。評価年で余裕幅を選ぶことはしていない（探索曲線は付録A6）。主結果は余裕幅0℃。",
-            ]
-        )
-        + "</div></div>",
+        "6時間先は高温域も大きく改善するが、24時間先の高温アラートは余裕幅0℃では実用外",
+        '<div class="grid3" style="margin-bottom:10px">'
+        f'<div class="panel"><div class="eyebrow">6h HIGH-TEMP MAE</div><div class="big">{_num(hot6_p["MAE_hot_persistence"])} → {_num(hot6_r["MAE_hot"])}</div>'
+        f'<h3>Persistence → Ridge(T)</h3><p>{hot_station} の高温時間帯（{int(hot6_p["n_hot"])}時間）。'
+        f'GBM(T) は {_num(hot6_g["MAE_hot"])}℃ とさらに改善。</p></div>'
+        f'<div class="panel warm"><div class="eyebrow">24h HIGH-TEMP MAE</div><div class="big">{_num(hot24_r["MAE_hot"])} / {_num(hot24_g["MAE_hot"])}</div>'
+        f'<h3>24hは改善しない</h3><p>Persistence {_num(hot24_p["MAE_hot_persistence"])}℃。</p></div>'
+        f'<div class="panel plain"><div class="eyebrow">24h ALERT · MARGIN 0℃</div><div class="big">{_pct_raw(a24s["recall_early"])}</div>'
+        f'<h3>GBM(T) の早期警告率</h3><p>Ridge(T) は {_pct_raw(a24p["recall_early"])}。12h以上前の有用警告は '
+        f'{_pct_raw(a24p["recall_useful"])} / {_pct_raw(a24s["recall_useful"])} にとどまる。</p></div>'
+        '</div>'
+        '<div class="two"><div class="col w55">'
+        + _img("fig_alert_summary.png", "fig main")
+        + f'<div class="note">{hot_station} の高温アラート（余裕幅0℃、{int(a24p["episodes"])}エピソード、2017-07〜2018-06）。'
+        '早期警告率はonsetより前の警告、有用警告率は min(12, H/2) 時間前（6hは3h、24hは12h）。誤報/月は連続警告時間を1アラームに集約。'
+        'ETTh1は評価年に高温時間0件のため未検証。</div>'
+        + '</div><div class="col w45">'
+        + '<div class="panel" style="margin-bottom:10px"><h3>点予測アラートの読み方</h3>'
+        + f'<p>6h: GBM(T) の早期警告は <b>{_pct_raw(a6s["recall_early"])}</b>（Ridge {_pct_raw(a6p["recall_early"])}）、'
+        + f'有用警告 {_pct_raw(a6p["recall_useful"])} / {_pct_raw(a6s["recall_useful"])}。24h: GBM(T) 早期 {_pct_raw(a24s["recall_early"])}、'
+        + f'Ridge {_pct_raw(a24p["recall_early"])}。<b>翌日計画にそのまま使える水準ではない</b>。</p></div>'
+        + '<ul class="bullets">'
+        + f'<li><b>高温イベントが少ない</b>: {hot_station} の高温エピソードは {int(a24p["episodes"])} 件のみ。95%CIは広く、点推定の比較は慎重に行う。</li>'
+        + f'<li><b>{q90_txt}</b></li>'
+        + '<li><b>探索的</b>: 余裕幅スイープや確率アラートは主結果・主検定に含めない（付録A6・A7）。</li>'
+        + '</ul></div></div>',
+        cls="alerts"
     )
 
     # -------- 10 intervals, buffer, capacity --------
-    iv_rows = []
-    for st in stations:
-        for h in C.MAIN_HORIZONS:
-            for fr in ("B", "T"):
-                c = intervals[(intervals.station == st) & (intervals.horizon_h == h) & (intervals.framing == fr) & (intervals.kind == "cqr")]
-                r = intervals[(intervals.station == st) & (intervals.horizon_h == h) & (intervals.framing == fr) & (intervals.kind == "raw_qr")]
-                if len(c):
-                    c = c.iloc[0]
-                    raw_cov = r.iloc[0]["coverage"] if len(r) else np.nan
-                    iv_rows.append([st, h, fr, _pct_raw(raw_cov), _pct_raw(c["coverage"]), _num(c["width"]), f"{int(c['n']):,}"])
-    val_rows = []
-    for st in stations:
-        for h in C.MAIN_HORIZONS:
-            for model in (CL.PRIMARY_MODEL, CL.SECONDARY_MODEL):
-                r = val_cl.get((st, h, model))
-                if r is None:
-                    continue
-                val_rows.append(
-                    [st, h, model + "(T)", _num(r["buffer90_persistence"]), _num(r["reduction_vs_persistence"]), r["best_simple_model"], _num(r["buffer90_best_simple"]), _num(r["reduction_vs_best_simple"])]
-                )
-    cap_rows = []
-    for st in stations:
-        for h in C.MAIN_HORIZONS:
-            sub50 = cap_cl[
-                (cap_cl.station == st) & (cap_cl.horizon_h == h) & (cap_cl.theta_limit_K == 50.0)
-                & (cap_cl.model.isin(["Ridge", "GBM", "LightGBM", "DLinear", "NLinear", "EnsembleV2"]))
-            ]
-            if not len(sub50):
-                continue
-            best = sub50.sort_values("uplift_vs_best_simple_pct", ascending=False).iloc[0]
-            ridge = sub50[sub50.model == "Ridge"]
-            ridge_up = float(ridge.iloc[0]["uplift_vs_best_simple_pct"]) if len(ridge) else np.nan
-            a = f"{best['model']}: 対pers {best['uplift_vs_persistence_pct']:+.1f}% / 対最良単純 {best['uplift_vs_best_simple_pct']:+.1f}%"
-            a += f"（Ridge(T) 対最良単純 {ridge_up:+.1f}%）"
-            cap_rows.append([st, h, _num(best["buffer90"]), a])
-    ve = pd.DataFrame(cl.get("value_extra") or [])
-    extra_val_notes = []
-    for st in stations:
-        for h in C.MAIN_HORIZONS:
-            g = ve[(ve.station == st) & (ve.horizon_h == h)]
-            if len(g):
-                b = g.sort_values("reduction_vs_best_simple", ascending=False).iloc[0]
-                extra_val_notes.append(
-                    f"{st} {h}h: {b['model']} 最良単純 {_num(b['buffer90_best_simple'])}→{_num(b['buffer90_model'])}℃（{_num(b['reduction_vs_best_simple'])}℃削減）"
-                )
+    iv_cqr = intervals[intervals.kind == "cqr"]
+    def _ivr(st, h):
+        g = iv_cqr[(iv_cqr.station == st) & (iv_cqr.horizon_h == h) & (iv_cqr.framing == "T")]
+        return g.iloc[0] if len(g) else None
+    iv1, iv2 = _ivr(stations[0], 24), _ivr(stations[1], 24)
+    vr6 = val_cl.get((hot_station, 6, "Ridge"))
+    vr24 = val_cl.get((hot_station, 24, "Ridge"))
+    cap_ridge6 = cap_cl[(cap_cl.station == hot_station) & (cap_cl.horizon_h == 6) & (cap_cl.theta_limit_K == 50.0) & (cap_cl.model == "Ridge")]
+    cap_up = float(cap_ridge6.iloc[0]["uplift_vs_best_simple_pct"]) if len(cap_ridge6) else float("nan")
+    iv_txt = ""
+    if iv1 is not None and iv2 is not None:
+        iv_txt = (
+            f"90% CQR区間の24h: {stations[0]} 被覆率 {_pct_raw(iv1['coverage'])}・平均幅 {_num(iv1['width'])}℃、"
+            f"{hot_station} 被覆率 {_pct_raw(iv2['coverage'])}・平均幅 {_num(iv2['width'])}℃。"
+        )
     s10 = _slide(
         "8. 予測区間・安全マージン・簡易容量換算",
-        "区間は90%を満たすが24hは幅広。マージン削減は最良単純比で小さく、容量換算は仮定つき参考値",
-        '<div class="two"><div class="col w50">'
-        + "<b>90%予測区間（GBM、CQR、12か月プール）</b>"
-        + _table(["データ", "先(h)", "設定", "QR被覆率", "CQR被覆率", "CQR幅(℃)", "n"], iv_rows)
-        + "<b>安全マージン q90(実測−予測)（低いほど良い・℃）</b>"
-        + _table(["データ", "先(h)", "モデル", "persist余裕", "対pers削減", "最良単純", "最良単純余裕", "対最良単純削減"], val_rows)
-        + f'<div class="note">追加モデル（探索的）の対最良単純削減: ' + " / ".join(extra_val_notes) + "。</div>"
-        + "</div><div class=\"col w50\">"
-        + "<b>簡易容量換算（参考・仮定つき、θmax=50K）: 各先で最も容量増加率が大きいモデル</b>"
-        + _table(["データ", "先(h)", "q90(℃)", "モデルと容量増加率（対pers / 対最良単純）"], cap_rows)
-        + '<div class="note">仮定: 定常状態で上昇 ∝ 負荷^(2×0.8)（IEC 60076-7 ONAN 油指数x≈0.8）、定格上昇θmax=50K（範囲30〜50K）。外気温・実限界温度・冷却方式のデータがないための<b>絵に描いた試算</b>であり、実機の容量価値ではない。'
-        '例: ETTh2 6hの対persistence削減は大きく見えるが、最良単純予測（季節ナイーブ）比では小さく、容量増加も数%以下。詳細は outputs/tables/results_capacity.csv。</div>'
-        + _bullets(
-            [
-                "<b>区間</b>: ETTh1は24hでも幅7℃前後だが、ETTh2は24hで幅13℃前後と実運用には広い。CQRは90%付近の被覆率を達成するが、幅を無視して『使える』とは言えない。",
-                "<b>安全マージン</b>: 対persistenceの削減℃は、最良単純予測（ETTh2の6h/12hでは季節ナイーブ）を基準にすると大きく縮む。スライド2の数値は最良単純予測比を採用している。",
-                "<b>容量換算</b>: 仮定次第で符号・大きさが変わるため、次段階で実機の熱モデル・外気温・限界温度を入れて置き換えるまで、意思決定の根拠にしない。",
-            ]
-        )
-        + "</div></div>",
+        "90%区間は満たすが24hは幅広。マージン削減は小さく、容量換算は参考値",
+        '<div class="two"><div class="col w55">'
+        + _img("fig_value_buffer.png", "fig main")
+        + '<div class="note">q90安全マージン = q90(実測OT − 予測OT)。予測＋マージン ≤ 限界温度を満たすための上乗せで、低いほど良い。'
+        'persistence / 最良単純予測 / Ridge(T) / GBM(T) を比較。</div>'
+        + '</div><div class="col w45">'
+        + f'<div class="panel" style="margin-bottom:9px"><div class="eyebrow">PREDICTION INTERVAL</div><h3>90% CQR区間</h3><p>{iv_txt}</p></div>'
+        + (f'<div class="panel" style="margin-bottom:9px"><div class="eyebrow">SAFETY MARGIN</div><h3>q90マージン削減（最良単純比）</h3>'
+           f'<p>ETTh2 6h: 最良単純 {_num(vr6["buffer90_best_simple"])}℃ → Ridge(T) {_num(vr6["buffer90_model"])}℃（{_num(vr6["reduction_vs_best_simple"])}℃削減）。'
+           f'24h: {_num(vr24["buffer90_best_simple"])}℃ → {_num(vr24["buffer90_model"])}℃（{_num(vr24["reduction_vs_best_simple"])}℃削減）。</p></div>' if vr6 is not None and vr24 is not None else '')
+        + f'<div class="panel warm"><div class="eyebrow">ILLUSTRATIVE CAPACITY</div><h3>簡易容量換算（仮定つき）</h3>'
+        + f'<p>Ridge(T) 6h の容量増加率（試算）は {_num(cap_up, 2)}%（対最良単純）。'
+        + '上昇 ∝ 負荷^(2×0.8)、定格上昇 θmax=50K の仮定。外気温・実限界温度・冷却方式がないため、実機の容量価値ではない。</p></div>'
+        + '</div></div>',
+        cls="intervals"
     )
 
     # -------- 11 sensitivity, resolution, data-quality sensitivity --------
@@ -1206,94 +1363,82 @@ def build_slides(t, cl: dict) -> str:
     )
 
     # -------- 12 limitations --------
-    q = t["quality"].set_index("dataset")
+    q1 = float(qual.loc["ETTh1", "bad_target_share"]) if "ETTh1" in qual.index else np.nan
+    q2 = float(qual.loc["ETTh2", "bad_target_share"]) if "ETTh2" in qual.index else np.nan
     fb_etth2_24 = float(sens_cl[(sens_cl.station == "ETTh2") & (sens_cl.horizon_h == 24) & (sens_cl.model == "Ridge")]["fallback_share"].iloc[0]) if len(sens_cl[(sens_cl.station == "ETTh2") & (sens_cl.horizon_h == 24) & (sens_cl.model == "Ridge")]) else np.nan
-    q1 = float(q.loc["ETTh1", "bad_target_share"]) if "ETTh1" in q.index else np.nan
-    q2 = float(q.loc["ETTh2", "bad_target_share"]) if "ETTh2" in q.index else np.nan
+    q90_lim = ""
+    if q90_24 is not None:
+        q90_lim = (
+            f"q90上限（付録A7）は早期 {_pct_raw(q90_24['recall_early'])}・12h以上 {_pct_raw(q90_24['recall_useful'])}・"
+            f"誤報 {_num(q90_24['false_alarms_per_month'], 2)}回/月まで改善するが、実コスト・実故障での検証はない。"
+        )
     s12 = _slide(
         "9. 限界と課題",
-        "今回のPoCは2変圧器・代理閾値・12か月の公開データに限定される。24h点予測は小さく、確率上限アラートは改善余地だが実コスト未検証である",
-        '<div class="two"><div class="col w50">'
-        + _bullets(
-            [
-                "<b>データの限界</b>: 変圧器は2台（ETTh1/ETTh2、同一地域・期間）。4ファイルは実質2台×2解像度。別の変圧器・気候・年への一般化は未検証。",
-                "<b>外気温がない</b>: 油温の主要な駆動因子である外気温がデータにないため、精度の上限は情報量で制約される。MLモデルの表現力を上げても解決しない可能性が高い。",
-                "<b>高温基準が代理値</b>: メーカー限界温度・実警報閾値がないため、開発期間OTの95%分位を仮定。実際の限界では結果が変わる。ETTh1は評価年に高温0時間で高温評価不能。",
-                f"<b>高温イベントが少ない</b>: ETTh2の高温エピソードは{int(ep_by.get('ETTh2',0))}件のみ。95%CIは広く、点予測・余裕幅0℃の24hは早期警告 {_pct_raw(a24p['recall_early'])}（Ridge）/ {_pct_raw(a24s['recall_early'])}（GBM）、中央リード {_num(a24p['median_lead_h'],0)}h/{_num(a24s['median_lead_h'],0)}h。"
-                + (f"確率上限（q90 raw、付録A7）では早期 {_pct_raw(p24_90['recall_early'])}・12h以上 {_pct_raw(p24_90['recall_useful'])}・誤報 {_num(p24_90['false_alarms_per_month'],2)}回/月まで改善するが、実コスト・実故障での検証はない。" if p24_90 is not None else "実用水準にない。"),
-                "<b>余裕幅スイープは探索的</b>: 評価年で余裕幅を選んでいないが、5℃等の結果を運用ルールとして主張しない。",
-                "<b>安全マージン・容量換算は仮定つき</b>: q90は誤差分布の事後要約。容量換算は外気温・実限界温度・冷却方式なしの単純な定常モデルであり、実機の価値ではない。",
-            ]
-        )
-        + "</div><div class=\"col w50\">"
-        + _bullets(
-            [
-                f"<b>モデルの範囲</b>: 主モデルはRidge(T)。探索的にMLP・LSTM・Transformer・GreyBox・Ensemble・DLinear・NLinear・LightGBMを主設定T・6/24hで追加実装した（付録A1・A2）。LightGBM(T)は6h両機種で最良を更新（ETTh1 {_num(_all_value(t,'ETTh1',6,'LightGBM')[1],3)}℃ / ETTh2 {_num(_all_value(t,'ETTh2',6,'LightGBM')[1],3)}℃）したが探索的で、24hはRidge(T)/Ensembleを置き換えなかった。異常検知は合成故障の探索のみ（付録A3）。開発検証のleave-one-group-outでは、ETTh1はOT履歴、ETTh2 6hはカレンダーが最大の寄与で、負荷特徴の寄与は小さいか負だった。",
-                f"<b>ETTmの扱い</b>: Ridge・6/24hのみの補助。毎正時予測のMAE差は最大改善 {res_gain:+.1f}%・最大悪化 {res_loss:+.1f}%で、15分データの明確な付加価値は示せなかった。",
-                f"<b>異常とフォールバック</b>: 31日凍結・固着・スパイクの真値は事後判定で採点から除外（ETTh1 {100*q1:.2f}%、ETTh2 {100*q2:.2f}%）。ETTh2 24hのRidge(T)はスコアの {100*fb_etth2_24:.1f}% がpersistenceフォールバック。除外・フォールバックの感度を付録A4に示すが、運用時の期待誤差は主スキルより悪化し得る。",
-                "<b>評価の多重性</b>: 主4検定のみ確認的。GBM/B/P/他ホライズン/アラート余裕幅は探索的で、主結果として主張しない。",
-                "<b>再現性</b>: 一連のコマンド（eda→experiment→extended→analysis→anomaly→report）で生成し、テストで主要数値と文書の一致を確認する。PDFは機械的にページ数・テキスト座標のみ検証しており、目視校正はしていない。",
-            ]
-        )
-        + "</div></div>",
+        "今回は「6時間先の点予測は有望」まで。24h・アラート・実コストは次の検証が必要",
+        '<div class="grid3">'
+        '<div class="panel"><div class="eyebrow">DATA</div><div class="big">2台 / 2年</div><h3>データの限界</h3>'
+        '<p>2変圧器・2年間の公開データのみ。外気温・実負荷計画・保守履歴はなく、別設備・気候・年への一般化は未検証。'
+        '高温閾値は開発期間OT q95の代理値で、ETTh1は評価年に高温0時間のため高温評価不能。</p><div class="takeaway">→ 2台の結果を一般化しない</div></div>'
+        '<div class="panel warm"><div class="eyebrow">MODEL</div><div class="big">+4.6〜7.1%</div><h3>モデルの限界</h3>'
+        f'<p>24hの改善は ETTh1 {_pct(P(stations[0], 24, "skill_vs_best_simple"))} / ETTh2 {_pct(P(stations[1], 24, "skill_vs_best_simple"))} と小さい。'
+        '追加モデル・深層・TSMixer/PatchTSTは主モデルを置き換えず、ETTh2 6hはカレンダー依存が強い。'
+        '異常検知は合成冷却故障の探索のみ（付録A3）。</p><div class="takeaway">→ モデルでなく情報を増やす</div></div>'
+        '<div class="panel plain"><div class="eyebrow">VALIDATION</div><div class="big">15件</div><h3>検証の限界</h3>'
+        f'<p>異常target除外率は ETTh1 {100*q1:.2f}% / ETTh2 {100*q2:.2f}%、ETTh2 24hのRidge(T)はスコアの {100*fb_etth2_24:.1f}% がフォールバック。'
+        f'高温エピソードは {int(ep_by.get("ETTh2", 0))} 件のみでCIは広い。実故障ラベル・実コスト・実機熱モデルはない。</p><div class="takeaway">→ 実故障ラベルを取得</div></div>'
+        '</div>'
+        + (f'<div class="callout warm"><b>探索的アラートの位置づけ</b>: {q90_lim}</div>' if q90_lim else '')
+        + '<div class="callout dark"><b>言えないこと</b>: 「一般的な変圧器の運用改善に使える」「24時間先の高温アラートが実用」。<br>'
+        '<span class="small">言えること: 6時間先の平均予測は事前指定Ridge(T)で改善し、6hの高温域も改善する。次段階の実機パイロットに進む価値がある。</span></div>',
+        cls="limits"
     )
 
     # -------- 13 next steps --------
     s13 = _slide(
         "10. 今後の改善方針と次のアクション",
-        "次は実機パイロット。6時間先の点予測と区間から始め、24時間先の高温警告は条件を整えてから再評価する",
-        '<div class="two"><div class="col w50">'
-        + "<b>推奨する次の一手（優先順）</b>"
-        + _bullets(
-            [
-                "<b>① 6時間先の点予測＋区間のパイロット試験</b>: ETTh2で改善が大きいが、ETTh1型の設備では効果が小さい可能性がある。対象設備の実データで、毎月再学習・フォールバック・監視を含めて検証する。",
-                "<b>② データ追加</b>: 外気温（最優先）、実機の警報閾値・限界温度・冷却方式、負荷計画の実績と誤差、故障・保守履歴、複数変圧器。ETTmの15分履歴の付加価値は今回示せなかったため優先度を下げる。",
-                "<b>③ アラート運用ルールの事前登録</b>: 余裕幅・閾値・誤報許容回数/月・見逃し許容率を運用前に決め、その固定ルールで評価する。対照は現行の閾値監視と『閾値を下げただけの監視』。24hは現状の結果（早期警告率・リードタイム）を踏まえ、使用しない判断も含める。",
-                "<b>④ 容量価値の検証</b>: 外気温と実限界温度、簡易熱モデル（IEC 60076-7等）を用いて℃→許容負荷（MW/MVA）を実データで検証する。今回の容量換算は仮定つき参考値に留める。",
-                "<b>⑤ モデル改善</b>: 探索的比較では、等重みアンサンブルが6h ETTh1などで最良を更新した一方、深層単体・GreyBoxは主モデルを置き換えなかった。外気温追加後、粒度の高いチューニング・アンサンブル・系列モデルを同一の12か月検証・同じベースラインで比較する。検証設計（主モデル事前指定・月次開示）は維持する。",
-            ]
-        )
-        + "</div><div class=\"col w50\">"
-        + "<b>成功基準（次段階へ進む条件の案・事前登録）</b>"
+        "次は実機パイロット。6時間先の点予測と区間から始め、24h警告は条件を整えて再評価",
+        '<div class="steps">'
+        '<div class="step"><div class="num">PHASE 1 / 0–1か月</div><h4>データを揃える</h4><p>外気温、実警報閾値・限界温度・冷却方式、負荷計画の実績と誤差、故障・保守履歴、複数変圧器。ETTmは優先度を下げる。</p></div>'
+        '<div class="step"><div class="num">PHASE 2 / 1–2か月</div><h4>6hパイロット</h4><p>対象設備で6時間先の点予測＋CQR区間を運用。月次再学習、フォールバック、監視、対照（現行監視）を同じ手順で回す。</p></div>'
+        '<div class="step"><div class="num">PHASE 3 / 2–3か月</div><h4>24h・容量を再評価</h4><p>余裕幅・閾値・誤報許容回数/月を見逃し許容率と一緒に事前登録し、24hアラートと容量換算を実コストで検証する。</p></div>'
+        '<div class="step"><div class="num">DECISION</div><h4>次段階へ進むか判断</h4><p>下の成功基準を満たすかで判断。満たさない場合は、24h・容量価値を使用しない決定も含める。</p></div>'
+        '</div>'
+        '<div class="grid2">'
+        '<div class="panel"><h3>成功基準（次段階へ進む条件の案・事前登録）</h3>'
         + _table(
             ["観点", "合格ライン（案）"],
             [
-                ["点予測", "対象ホライズンで、最良単純予測より有意にMAE改善（Holm補正後）。最悪月も許容範囲"],
+                ["点予測", "対象ホライズンで、最良単純予測より有意にMAE改善（Holm補正後）し、最悪月も許容範囲"],
                 ["高温警告", "実機閾値で、エピソード単位の早期警告率・リードタイム・誤報回数/月が運用基準を満たす"],
                 ["区間", "90%区間の被覆率85〜95%かつ、運用で使える幅（例: ≤5℃）"],
-                ["価値", "安全マージン削減が実機の熱モデルで容量・コストに換算でき、導入コストを上回る"],
+                ["価値", "安全マージン削減を実機の熱モデルで容量・コストに換算し、導入コストを上回る"],
                 ["運用", "月次再学習、センサ異常時フォールバック、監視、ドリフト検知が回る"],
             ],
         )
-        + '<div class="callout"><b>現時点の結論</b>: 主モデルRidge(T)の6h予測は有意で効果も大きいが、24hは小さく、高温アラートは余裕幅0℃では実用外。安全マージン削減は最良単純予測比で小さく、容量価値はまだ仮定の世界。'
-        "「有望なのは6時間先の点予測」までが今回のPoCの着地点。</div>"
-        + "</div></div>",
+        + '<div class="takeaway">→ まず6h点予測＋CQR区間のパイロットから</div></div>'
+        '<div class="panel dark"><h3>今決めること</h3>'
+        '<p>6時間先の点予測＋区間を対象設備で試す価値はある。次の意思決定は「実機パイロットに進むか」、'
+        'そのために「対象設備・期間・取得データ・責任者」を決めること。<br><br>'
+        '<b>現時点の結論</b>: 主モデルRidge(T)の6h予測は有意で効果も大きいが、24hは小さく、高温アラートは余裕幅0℃では実用外。'
+        '安全マージン削減は最良単純予測比で小さく、容量価値はまだ仮定の世界。'
+        '「有望なのは6時間先の点予測」までが今回のPoCの着地点。</p><div class="takeaway">DECISION: 実機パイロットに進むか</div></div>'
+        '</div>',
+        cls="nextsteps"
     )
 
     # -------- 14 appendix definitions --------
     s14 = _slide(
         "A5. APPENDIX — 定義・再現",
         "再現手順・定義・データ出典",
-        '<div class="two"><div class="col w50">'
-        + _bullets(
-            [
-                "<b>再現</b>: <code>python -m ettpoc.eda</code> → <code>python -m ettpoc.experiment</code> → <code>python -m ettpoc.analysis</code> → <code>python -m ettpoc.report</code>。Python 3.11、依存は requirements.txt。",
-                "<b>データ</b>: ETTh1/ETTh2/ETTm1/ETTm2（Zhou et al., AAAI 2021, CC BY-ND 4.0、zhouhaoyi/ETDataset）。配布CSVのSHA-256を検証。",
-                "<b>評価期間</b>: 2017-07-01〜2018-06-26（対象時刻）。12か月の月次fold。発行時刻t、対象T=t+H。",
-                "<b>異常フラグ</b>: 31日全列凍結（12h以上）、OT 12h以上一定、OT単発スパイク（|OT−中心中央値|>6℃）、負荷列24h以上固着（反力側ゼロは除く）。",
-                "<b>アラート定義</b>: 過熱エピソード=OT>閾値の連続区間（24h未満の間隔は結合）。onset前24hが全て観測されている場合のみ採点。早期警告=[onset−H, onset−1]に発報。有用警告=リード≥min(12,H/2)。誤報=発行から対象±6hのいずれも閾値超えでない（全観測時）。",
-            ]
-        )
-        + "</div><div class=\"col w50\">"
-        + _bullets(
-            [
-                "<b>安全マージン</b>: q90(実測−予測)。予測＋マージン ≤ 限界温度を満たすための上乗せ分。persistence比と最良単純予測比の両方を表示。",
-                "<b>容量換算</b>: 上昇∝負荷^(2x), x=0.8、定格上昇θmax=50K（感度30〜50K）。許容負荷比 = ((θmax−buffer)/θmax)^(1/(2x))。実機の値ではない。",
-                "<b>検定</b>: DM検定（絶対誤差差、HAC h−1ラグ、HLN補正）。主4検定（Ridge(T), 2変圧器×6/24h, 対persistence）をHolm補正。その他は探索的。",
-                "<b>ファイル</b>: outputs/tables/ に全表、outputs/figures/ に全図、outputs/predictions/ に主要予測、slides/ に本PDFとHTMLソース。数値の正本は outputs/tables/key_claims.json とREADMEの自動生成ブロック。",
-            ]
-        )
-        + "</div></div>",
+        '<div class="defs-grid">'
+        '<div class="panel"><h3>再現</h3><p><code>python -m ettpoc.eda</code> → <code>experiment</code> → <code>analysis</code> → <code>report</code>。Python 3.11、依存は requirements.txt。</p><div class="takeaway">再現手順は README に記載</div></div>'
+        '<div class="panel"><h3>データ</h3><p>ETTh1 / ETTh2 / ETTm1 / ETTm2（Zhou et al., AAAI 2021, CC BY-ND 4.0、zhouhaoyi/ETDataset）。配布CSVのSHA-256を検証。</p><div class="takeaway">出典と改変有無を明記</div></div>'
+        '<div class="panel"><h3>評価期間・分割</h3><p>2017-07-01〜2018-06-26（対象時刻）。12か月の月次fold、発行時刻t・対象T=t+H。学習は発行時点までの正解のみ。</p><div class="takeaway">開発と評価を時系列で分離</div></div>'
+        '<div class="panel"><h3>異常フラグ</h3><p>31日全列凍結（12h以上）、OT 12h以上一定、OT単発スパイク（|OT−中心中央値|>6℃）、負荷列24h以上固着（反力側ゼロは除く）。</p><div class="takeaway">異常targetは採点から除外</div></div>'
+        '<div class="panel"><h3>アラート定義</h3><p>過熱エピソード=OT>閾値の連続区間（24h未満の間隔は結合）。onset前24hが全観測時のみ採点。早期警告=[onset−H, onset−1]、有用警告=リード≥min(12,H/2)、誤報=発行から対象±6hのいずれも閾値超えでない。</p><div class="takeaway">エピソード単位で採点</div></div>'
+        '<div class="panel"><h3>指標・検定・出力</h3><p>安全マージン=q90(実測−予測)。容量換算は上昇∝負荷^(2x), x=0.8, θmax=50K（感度30〜50K）の仮定。検定はDM（HAC h−1、HLN）＋主4検定Holm。全表は outputs/tables、数値の正本は key_claims.json。</p><div class="takeaway">主4検定以外は探索的</div></div>'
+        '</div>',
+        cls="defs",
     )
 
     # -------- 15 appendix exploratory margin sweep --------
@@ -1314,6 +1459,7 @@ def build_slides(t, cl: dict) -> str:
         )
         + '<div class="callout"><b>注意</b>: 曲線が示すのは、余裕幅を運用者が選ぶ余地と、予測と対照の差が余裕幅に依存すること。実機のコスト・見逃し許容度を入れて事前登録するまで、どの点も採用値ではない。</div>'
         + "</div></div>",
+        cls="a6"
     )
 
     # -------- 16 appendix probability-based alert rules --------
@@ -1408,6 +1554,7 @@ def build_slides(t, cl: dict) -> str:
             ]
         )
         + "</div></div>",
+        cls="a7"
     )
 
     s7d = s7d.replace('<section class="slide ">', '<section class="slide appendix">', 1)
@@ -1417,30 +1564,23 @@ def build_slides(t, cl: dict) -> str:
     s11 = s11.replace('<section class="slide ">', '<section class="slide appendix">', 1)
     s14 = s14.replace('<section class="slide ">', '<section class="slide appendix">', 1)
     s15 = s15.replace('<section class="slide ">', '<section class="slide appendix">', 1)
-    s_app = _slide(
-        "APPENDIX",
-        "付録: 探索的検証・感度・定義。本編の主張（主モデルRidge(T)と主4検定）はここでは変更しない",
-        '<div class="two"><div class="col w50">'
-        + "<b>収録内容</b>"
-        + _bullets(
-            [
-                "<b>A1. 追加検証</b>: LightGBM(T) / DLinear(T) / NLinear(T) / EnsembleV2（文献モデルの探索）",
-                "<b>A2. モデル比較</b>: MLP / LSTM / Transformer / GreyBox / EnsembleV1",
-                "<b>A3. 異常検知</b>: 6h先残差の移動平均による合成冷却故障の探索",
-            ]
-        )
-        + "</div><div class=\"col w50\">"
-        + "<b>続き</b>"
-        + _bullets(
-            [
-                "<b>A4. 感度・解像度・品質</b>: 計画誤差σ、ETTm解像度補助比較、フォールバック・異常除外の影響",
-                "<b>A5. 定義・再現</b>: 指標・検定・容量換算の定義、実行手順、データ出典",
-                "<b>A6. 余裕幅スイープ</b>: アラート余裕幅のトレードオフ曲線（評価年で選ばない探索値）",
-                "<b>A7. 確率ベースアラート</b>: 分位点上限（q80/q90/q95）による24h警告の改善とコスト選択追試（探索的）",
-            ]
-        )
-        + "<div class=\"callout\"><b>読み方</b>: 本編（スライド2〜12）だけでクライアントへの結論・根拠・限界・推奨が読める構成。付録は機械学習の詳細確認用。探索結果は『主結果と分離』されている。</div>"
-        + "</div></div>",
+    s_app = (
+        '<section class="slide appendix-cover">'
+        '<div class="slide-top"><span class="kicker">APPENDIX</span><span class="brand">ETT Oil Temperature · PoC</span></div>'
+        '<h1 class="message">付録 — 探索的検証・感度・定義</h1>'
+        '<div class="lead">本文の主張（主モデルRidge(T)と主4検定）はここでは変更しない。探索結果は本文と分離して示す。</div>'
+        '<div class="body"><div class="appendix-grid">'
+        '<div class="appendix-item"><span class="num">A1 / PAGE 14</span><b>追加検証</b><p>LightGBM(T) / DLinear(T) / NLinear(T) / EnsembleV2 の探索的比較（設定T・6/24h）。</p></div>'
+        '<div class="appendix-item"><span class="num">A2 / PAGE 15</span><b>モデル比較</b><p>MLP / LSTM / Transformer / TSMixer / PatchTST-style / GreyBox / Ensemble の探索的比較。</p></div>'
+        '<div class="appendix-item"><span class="num">A3 / PAGE 16</span><b>異常検知</b><p>6h先Ridge(T)残差の移動平均による合成冷却故障の探索。実故障ラベルなし。</p></div>'
+        '<div class="appendix-item"><span class="num">A4 / PAGE 17</span><b>感度・解像度・品質</b><p>計画誤差σ、ETTm解像度補助比較、フォールバック・異常target除外の影響。</p></div>'
+        '<div class="appendix-item"><span class="num">A5 / PAGE 18</span><b>定義・再現</b><p>指標・検定・アラート・容量換算の定義、実行手順、データ出典。</p></div>'
+        '<div class="appendix-item"><span class="num">A6 / PAGE 19</span><b>余裕幅スイープ</b><p>アラート余裕幅のトレードオフ曲線。評価年で選ばない探索値。</p></div>'
+        '<div class="appendix-item"><span class="num">A7 / PAGE 20</span><b>確率ベースアラート</b><p>分位点上限（q80/q90/q95）による24h警告の改善とコスト選択追試（探索的）。</p></div>'
+        '<div class="appendix-item"><span class="num">NOTE</span><b>読み方</b><p>本文（スライド2〜12）だけで結論・根拠・限界・推奨が読める。付録は機械学習の詳細確認用。</p></div>'
+        '</div></div>'
+        '<div class="slide-foot"><span>ETT Oil Temperature PoC</span><span>2017-07 – 2018-06 · 12-month rolling evaluation</span></div>'
+        '</section>'
     )
 
     return "".join([s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s12, s13, s_app, s7d, s7b, s7c, s11, s14, s15, s_prob])
