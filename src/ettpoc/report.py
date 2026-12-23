@@ -1295,13 +1295,13 @@ def build_slides(t, cl: dict) -> str:
         + '<div class="note">q90安全マージン = q90(実測OT − 予測OT)。予測＋マージン ≤ 限界温度を満たすための上乗せで、低いほど良い。'
         'persistence / 最良単純予測 / Ridge(T) / GBM(T) を比較。</div>'
         + '</div><div class="col w45">'
-        + f'<div class="panel" style="margin-bottom:9px"><div class="eyebrow">PREDICTION INTERVAL</div><h3>90% CQR区間</h3><p>{iv_txt}</p></div>'
+        + f'<div class="panel" style="margin-bottom:9px"><div class="eyebrow">PREDICTION INTERVAL</div><h3>90% CQR区間</h3><p>{iv_txt}</p><div class="takeaway">→ 24hは幅が広く単独判断に不向き</div></div>'
         + (f'<div class="panel" style="margin-bottom:9px"><div class="eyebrow">SAFETY MARGIN</div><h3>q90マージン削減（最良単純比）</h3>'
            f'<p>ETTh2 6h: 最良単純 {_num(vr6["buffer90_best_simple"])}℃ → Ridge(T) {_num(vr6["buffer90_model"])}℃（{_num(vr6["reduction_vs_best_simple"])}℃削減）。'
-           f'24h: {_num(vr24["buffer90_best_simple"])}℃ → {_num(vr24["buffer90_model"])}℃（{_num(vr24["reduction_vs_best_simple"])}℃削減）。</p></div>' if vr6 is not None and vr24 is not None else '')
+           f'24h: {_num(vr24["buffer90_best_simple"])}℃ → {_num(vr24["buffer90_model"])}℃（{_num(vr24["reduction_vs_best_simple"])}℃削減）。</p><div class="takeaway">→ 6hは余地、24hは限定的</div></div>' if vr6 is not None and vr24 is not None else '')
         + f'<div class="panel warm"><div class="eyebrow">ILLUSTRATIVE CAPACITY</div><h3>簡易容量換算（仮定つき）</h3>'
         + f'<p>Ridge(T) 6h の容量増加率（試算）は {_num(cap_up, 2)}%（対最良単純）。'
-        + '上昇 ∝ 負荷^(2×0.8)、定格上昇 θmax=50K の仮定。外気温・実限界温度・冷却方式がないため、実機の容量価値ではない。</p></div>'
+        + '上昇 ∝ 負荷^(2×0.8)、定格上昇 θmax=50K の仮定。外気温・実限界温度・冷却方式がないため、実機の容量価値ではない。</p><div class="takeaway">→ 実機の熱モデルなしに投資判断しない</div></div>'
         + '</div></div>',
         cls="intervals"
     )
@@ -1344,7 +1344,7 @@ def build_slides(t, cl: dict) -> str:
         )
     s11 = _slide(
         "A4. 感度・解像度・データ品質の影響",
-        "計画誤差5%程度なら結論は保つが20%で崩れる。15分データの追加効果は最大でも1割弱。フォールバック・異常除外の影響も開示する",
+        "計画誤差5%程度なら結論は保つが20%で崩れる。15分データの追加効果は最大でも1割弱で、フォールバック・異常除外の影響も開示する",
         '<div class="two"><div class="col w55">'
         + "<b>P設定で計画誤差を注入したときのスキル（3 seedの平均、%）</b>"
         + _table(["データ", "先(h)", "モデル"] + [f"σ={int(round(100*s))}%" for s in sigmas], nz_rows)
