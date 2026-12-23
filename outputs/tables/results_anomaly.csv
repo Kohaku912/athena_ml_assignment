@@ -1,0 +1,21 @@
+station,rule,signal,fault_degC,n_events,detection_rate,median_delay_h,clean_alarms_per_month,threshold_last
+ETTh1,"fixed q99 (6h mean, 2.77 degC, 2017-07..12)","6h-ahead Ridge(T) residual, 6h rolling mean",3.0,20,0.95,14.0,0.17226125913699597,2.766125097782475
+ETTh1,"fixed q99 (6h mean, 2.77 degC, 2017-07..12)","6h-ahead Ridge(T) residual, 6h rolling mean",5.0,20,1.0,9.5,0.17226125913699597,2.766125097782475
+ETTh1,"fixed q99 (6h mean, 2.77 degC, 2017-07..12)","6h-ahead Ridge(T) residual, 6h rolling mean",8.0,20,1.0,6.0,0.17226125913699597,2.766125097782475
+ETTh1,"fixed q99 (6h mean, 2.77 degC, 2017-07..12)","6h-ahead Ridge(T) residual, 6h rolling mean",12.0,20,1.0,5.5,0.17226125913699597,2.766125097782475
+ETTh1,"fixed q99 (6h mean, 2.77 degC, 2017-07..12)","6h-ahead Ridge(T) residual, 6h rolling mean",20.0,20,1.0,4.0,0.17226125913699597,2.766125097782475
+ETTh1,causal trailing 30d q99.8 (24h mean),"6h-ahead Ridge(T) residual, 24h rolling mean",3.0,20,1.0,15.5,0.6905103969754254,0.5345354913201882
+ETTh1,causal trailing 30d q99.8 (24h mean),"6h-ahead Ridge(T) residual, 24h rolling mean",5.0,20,1.0,12.0,0.6905103969754254,0.5345354913201882
+ETTh1,causal trailing 30d q99.8 (24h mean),"6h-ahead Ridge(T) residual, 24h rolling mean",8.0,20,1.0,9.5,0.6905103969754254,0.5345354913201882
+ETTh1,causal trailing 30d q99.8 (24h mean),"6h-ahead Ridge(T) residual, 24h rolling mean",12.0,20,1.0,8.0,0.6905103969754254,0.5345354913201882
+ETTh1,causal trailing 30d q99.8 (24h mean),"6h-ahead Ridge(T) residual, 24h rolling mean",20.0,20,1.0,6.0,0.6905103969754254,0.5345354913201882
+ETTh2,"fixed q99 (6h mean, 6.19 degC, 2017-07..12)","6h-ahead Ridge(T) residual, 6h rolling mean",3.0,20,0.4,25.0,5.16783777410988,6.188375295805406
+ETTh2,"fixed q99 (6h mean, 6.19 degC, 2017-07..12)","6h-ahead Ridge(T) residual, 6h rolling mean",5.0,20,0.9,19.5,5.16783777410988,6.188375295805406
+ETTh2,"fixed q99 (6h mean, 6.19 degC, 2017-07..12)","6h-ahead Ridge(T) residual, 6h rolling mean",8.0,20,1.0,12.5,5.16783777410988,6.188375295805406
+ETTh2,"fixed q99 (6h mean, 6.19 degC, 2017-07..12)","6h-ahead Ridge(T) residual, 6h rolling mean",12.0,20,1.0,9.0,5.16783777410988,6.188375295805406
+ETTh2,"fixed q99 (6h mean, 6.19 degC, 2017-07..12)","6h-ahead Ridge(T) residual, 6h rolling mean",20.0,20,1.0,7.0,5.16783777410988,6.188375295805406
+ETTh2,causal trailing 30d q99.8 (24h mean),"6h-ahead Ridge(T) residual, 24h rolling mean",3.0,20,0.45,30.0,0.8631379962192818,2.317079546360329
+ETTh2,causal trailing 30d q99.8 (24h mean),"6h-ahead Ridge(T) residual, 24h rolling mean",5.0,20,0.95,23.0,0.8631379962192818,2.317079546360329
+ETTh2,causal trailing 30d q99.8 (24h mean),"6h-ahead Ridge(T) residual, 24h rolling mean",8.0,20,1.0,16.0,0.8631379962192818,2.317079546360329
+ETTh2,causal trailing 30d q99.8 (24h mean),"6h-ahead Ridge(T) residual, 24h rolling mean",12.0,20,1.0,14.5,0.8631379962192818,2.317079546360329
+ETTh2,causal trailing 30d q99.8 (24h mean),"6h-ahead Ridge(T) residual, 24h rolling mean",20.0,20,1.0,10.5,0.8631379962192818,2.317079546360329

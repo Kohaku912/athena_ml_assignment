@@ -1,0 +1,310 @@
+{
+  "ETTh1": {
+    "B": {
+      "1": {
+        "Ridge": {
+          "alpha": 1000
+        },
+        "GBM": {
+          "learning_rate": 0.03,
+          "max_leaf_nodes": 31,
+          "min_samples_leaf": 100
+        }
+      },
+      "3": {
+        "Ridge": {
+          "alpha": 1000
+        },
+        "GBM": {
+          "learning_rate": 0.03,
+          "max_leaf_nodes": 31,
+          "min_samples_leaf": 100
+        }
+      },
+      "6": {
+        "Ridge": {
+          "alpha": 1000
+        },
+        "GBM": {
+          "learning_rate": 0.03,
+          "max_leaf_nodes": 31,
+          "min_samples_leaf": 100
+        }
+      },
+      "12": {
+        "Ridge": {
+          "alpha": 1000
+        },
+        "GBM": {
+          "learning_rate": 0.03,
+          "max_leaf_nodes": 31,
+          "min_samples_leaf": 100
+        }
+      },
+      "24": {
+        "Ridge": {
+          "alpha": 3000
+        },
+        "GBM": {
+          "learning_rate": 0.03,
+          "max_leaf_nodes": 31,
+          "min_samples_leaf": 100
+        }
+      }
+    },
+    "T": {
+      "1": {
+        "Ridge": {
+          "alpha": 3000
+        },
+        "GBM": {
+          "learning_rate": 0.05,
+          "max_leaf_nodes": 15,
+          "min_samples_leaf": 50
+        }
+      },
+      "3": {
+        "Ridge": {
+          "alpha": 3000
+        },
+        "GBM": {
+          "learning_rate": 0.05,
+          "max_leaf_nodes": 15,
+          "min_samples_leaf": 50
+        }
+      },
+      "6": {
+        "Ridge": {
+          "alpha": 1000
+        },
+        "GBM": {
+          "learning_rate": 0.03,
+          "max_leaf_nodes": 31,
+          "min_samples_leaf": 100
+        }
+      },
+      "12": {
+        "Ridge": {
+          "alpha": 1000
+        },
+        "GBM": {
+          "learning_rate": 0.05,
+          "max_leaf_nodes": 15,
+          "min_samples_leaf": 50
+        }
+      },
+      "24": {
+        "Ridge": {
+          "alpha": 3000
+        },
+        "GBM": {
+          "learning_rate": 0.03,
+          "max_leaf_nodes": 31,
+          "min_samples_leaf": 100
+        }
+      }
+    },
+    "P": {
+      "6": {
+        "Ridge": {
+          "alpha": 1000
+        },
+        "GBM": {
+          "learning_rate": 0.03,
+          "max_leaf_nodes": 31,
+          "min_samples_leaf": 100
+        }
+      },
+      "24": {
+        "Ridge": {
+          "alpha": 1000
+        },
+        "GBM": {
+          "learning_rate": 0.05,
+          "max_leaf_nodes": 15,
+          "min_samples_leaf": 50
+        }
+      }
+    }
+  },
+  "ETTh2": {
+    "B": {
+      "1": {
+        "Ridge": {
+          "alpha": 300
+        },
+        "GBM": {
+          "learning_rate": 0.03,
+          "max_leaf_nodes": 31,
+          "min_samples_leaf": 100
+        }
+      },
+      "3": {
+        "Ridge": {
+          "alpha": 100
+        },
+        "GBM": {
+          "learning_rate": 0.03,
+          "max_leaf_nodes": 31,
+          "min_samples_leaf": 100
+        }
+      },
+      "6": {
+        "Ridge": {
+          "alpha": 100
+        },
+        "GBM": {
+          "learning_rate": 0.03,
+          "max_leaf_nodes": 31,
+          "min_samples_leaf": 100
+        }
+      },
+      "12": {
+        "Ridge": {
+          "alpha": 100
+        },
+        "GBM": {
+          "learning_rate": 0.03,
+          "max_leaf_nodes": 31,
+          "min_samples_leaf": 100
+        }
+      },
+      "24": {
+        "Ridge": {
+          "alpha": 10000
+        },
+        "GBM": {
+          "learning_rate": 0.05,
+          "max_leaf_nodes": 15,
+          "min_samples_leaf": 50
+        }
+      }
+    },
+    "T": {
+      "1": {
+        "Ridge": {
+          "alpha": 100
+        },
+        "GBM": {
+          "learning_rate": 0.05,
+          "max_leaf_nodes": 31,
+          "min_samples_leaf": 50
+        }
+      },
+      "3": {
+        "Ridge": {
+          "alpha": 100
+        },
+        "GBM": {
+          "learning_rate": 0.03,
+          "max_leaf_nodes": 31,
+          "min_samples_leaf": 100
+        }
+      },
+      "6": {
+        "Ridge": {
+          "alpha": 100
+        },
+        "GBM": {
+          "learning_rate": 0.03,
+          "max_leaf_nodes": 31,
+          "min_samples_leaf": 100
+        }
+      },
+      "12": {
+        "Ridge": {
+          "alpha": 1000
+        },
+        "GBM": {
+          "learning_rate": 0.03,
+          "max_leaf_nodes": 31,
+          "min_samples_leaf": 100
+        }
+      },
+      "24": {
+        "Ridge": {
+          "alpha": 3000
+        },
+        "GBM": {
+          "learning_rate": 0.05,
+          "max_leaf_nodes": 15,
+          "min_samples_leaf": 50
+        }
+      }
+    },
+    "P": {
+      "6": {
+        "Ridge": {
+          "alpha": 100
+        },
+        "GBM": {
+          "learning_rate": 0.03,
+          "max_leaf_nodes": 31,
+          "min_samples_leaf": 100
+        }
+      },
+      "24": {
+        "Ridge": {
+          "alpha": 3000
+        },
+        "GBM": {
+          "learning_rate": 0.05,
+          "max_leaf_nodes": 15,
+          "min_samples_leaf": 50
+        }
+      }
+    }
+  },
+  "ETTm1": {
+    "B": {
+      "6": {
+        "Ridge": {
+          "alpha": 3000
+        }
+      },
+      "24": {
+        "Ridge": {
+          "alpha": 10000
+        }
+      }
+    },
+    "T": {
+      "6": {
+        "Ridge": {
+          "alpha": 10000
+        }
+      },
+      "24": {
+        "Ridge": {
+          "alpha": 10000
+        }
+      }
+    }
+  },
+  "ETTm2": {
+    "B": {
+      "6": {
+        "Ridge": {
+          "alpha": 300
+        }
+      },
+      "24": {
+        "Ridge": {
+          "alpha": 30000
+        }
+      }
+    },
+    "T": {
+      "6": {
+        "Ridge": {
+          "alpha": 300
+        }
+      },
+      "24": {
+        "Ridge": {
+          "alpha": 30000
+        }
+      }
+    }
+  }
+}

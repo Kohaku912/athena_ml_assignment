@@ -1,0 +1,94 @@
+{
+  "ETTh1_6": {
+    "DLinear": {
+      "alpha": 10.0,
+      "val_MAE": 1.9343019551767104
+    },
+    "NLinear": {
+      "alpha": 10.0,
+      "val_MAE": 1.518884528794301
+    },
+    "LightGBM": {
+      "params": {
+        "objective": "regression_l1",
+        "num_leaves": 15,
+        "learning_rate": 0.03,
+        "min_child_samples": 50,
+        "feature_fraction": 0.8,
+        "bagging_fraction": 0.8
+      },
+      "best_iteration": 190,
+      "val_MAE": 1.4767020158755266,
+      "n_train": 5442
+    }
+  },
+  "ETTh1_24": {
+    "DLinear": {
+      "alpha": 10.0,
+      "val_MAE": 3.6887785845678023
+    },
+    "NLinear": {
+      "alpha": 10.0,
+      "val_MAE": 2.2312059362843413
+    },
+    "LightGBM": {
+      "params": {
+        "objective": "regression_l1",
+        "num_leaves": 15,
+        "learning_rate": 0.03,
+        "min_child_samples": 50,
+        "feature_fraction": 0.8,
+        "bagging_fraction": 0.8
+      },
+      "best_iteration": 84,
+      "val_MAE": 2.2671554416666595,
+      "n_train": 5350
+    }
+  },
+  "ETTh2_6": {
+    "DLinear": {
+      "alpha": 10.0,
+      "val_MAE": 2.6692097123784695
+    },
+    "NLinear": {
+      "alpha": 10.0,
+      "val_MAE": 2.356147482278684
+    },
+    "LightGBM": {
+      "params": {
+        "objective": "regression_l2",
+        "num_leaves": 31,
+        "learning_rate": 0.03,
+        "min_child_samples": 50,
+        "feature_fraction": 0.8,
+        "bagging_fraction": 0.8
+      },
+      "best_iteration": 91,
+      "val_MAE": 1.9754997563907613,
+      "n_train": 5101
+    }
+  },
+  "ETTh2_24": {
+    "DLinear": {
+      "alpha": 10.0,
+      "val_MAE": 3.69492739808429
+    },
+    "NLinear": {
+      "alpha": 10.0,
+      "val_MAE": 3.0480211301264823
+    },
+    "LightGBM": {
+      "params": {
+        "objective": "regression_l2",
+        "num_leaves": 15,
+        "learning_rate": 0.03,
+        "min_child_samples": 50,
+        "feature_fraction": 0.8,
+        "bagging_fraction": 0.8
+      },
+      "best_iteration": 56,
+      "val_MAE": 3.042572243119875,
+      "n_train": 5012
+    }
+  }
+}
