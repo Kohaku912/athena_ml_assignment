@@ -12,7 +12,7 @@
 - **Collivo, "How to Build a McKinsey-Style Presentation with AI: 11 Habits from 45 Real Consulting Decks"**
   - アクションタイトルで結論を先に言う / 1チャート1メッセージ / 数値の出所を書く / 事実と解釈を分ける / 次アクションに論点を置く。
   - https://collivo.com/resources/mckinsey-style-presentation
-- **Zenn, 「AIスライドを『実務で使えるレベル』に引き上げる — Claude Code Skillの設計と7つの仕掛け」**
+- **Zenn, 「AIスライドを『実務で使えるレベル』に引き上げる — 設計と7つの仕掛け」**
   - タイトルに結論を置く / 本文領域を余白まで使い切る / 影・グラデーション・角丸・絵文字を避ける / 用途別レイアウトを使い分ける。
   - https://zenn.dev/kazzzz/articles/consul-slide-v2-design
 - **Gamma テンプレート（Casebook / Cobaltine の公開説明）**
