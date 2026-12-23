@@ -540,6 +540,7 @@ body { font-family: Arial, "Yu Gothic", "Meiryo", "Noto Sans JP", sans-serif; co
 .quote .eyebrow { font-size: 8.5px; letter-spacing: 0.12em; text-transform: uppercase; color: #E3B78B; font-weight: 700; }
 .quote .q { font-size: 21px; line-height: 1.36; font-weight: 700; margin: 5px 0 4px 0; }
 .quote .by { font-size: 9.5px; color: #B6CEC4; letter-spacing: 0.05em; }
+.quote .context { font-size: 10.8px; color: #D7E5DE; line-height: 1.55; margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.18); }
 .result-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 11px; }
 .result { border-top: 2px solid #0E5A50; background: #F2F6F3; padding: 9px 12px 8px 12px; }
 .result .label { font-size: 9.5px; letter-spacing: 0.05em; text-transform: uppercase; color: #5E6B64; font-weight: 700; }
@@ -874,7 +875,8 @@ def build_slides(t, cl: dict) -> str:
         "問いは「当てられるか」ではなく「負荷配分の判断がどう変わるか」",
         '<div class="quote"><div class="eyebrow">CLIENT QUESTION</div>'
         '<div class="q">この予測で、負荷配分の判断はどう変わるか。どの程度価値があるか。</div>'
-        '<div class="by">想定: クライアント企業からのPoC相談 / 機械学習の知識あり</div></div>'
+        '<div class="by">想定: クライアント企業からのPoC相談 / 機械学習の知識あり</div>'
+        '<div class="context">背景: 運用者は現在の油温と経験則で負荷配分を決めている。数時間先の油温が見積もれないため負荷配分を事前に計画できず、温度上昇に備えて余裕を大きく取り、変圧器の能力を使い切れていない。</div></div>'
         '<div class="grid3">'
         '<div class="panel"><div class="big">1%未満</div><h3>明示された前提</h3>'
         '<p>計画値と実測値の差は <b>1%未満</b>。t=Tの実測負荷を計画値とみなし、t=Tの油温予測に使用してよい。<br>'
@@ -1429,7 +1431,7 @@ def build_slides(t, cl: dict) -> str:
     # -------- 14 appendix definitions --------
     s14 = _slide(
         "A5. APPENDIX — 定義・再現",
-        "再現手順・定義・データ出典",
+        "検証はコマンドと定義で再現可能。出典・除外・採点規則を開示する",
         '<div class="defs-grid">'
         '<div class="panel"><h3>再現</h3><p><code>python -m ettpoc.eda</code> → <code>experiment</code> → <code>analysis</code> → <code>report</code>。Python 3.11、依存は requirements.txt。</p><div class="takeaway">再現手順は README に記載</div></div>'
         '<div class="panel"><h3>データ</h3><p>ETTh1 / ETTh2 / ETTm1 / ETTm2（Zhou et al., AAAI 2021, CC BY-ND 4.0、zhouhaoyi/ETDataset）。配布CSVのSHA-256を検証。</p><div class="takeaway">出典と改変有無を明記</div></div>'
